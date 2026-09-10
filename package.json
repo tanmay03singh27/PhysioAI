@@ -1,0 +1,15 @@
+{
+  "name": "physio-ai",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Physio AI - AI-powered physiotherapy coach (monorepo root)",
+  "workspaces": ["client", "server"],
+  "scripts": {
+    "dev": "npm run dev:client",
+    "dev:client": "npm run dev --workspace client",
+    "dev:server": "npm run dev --workspace server",
+    "build:client": "npm run build --workspace client",
+    "build:server": "npm run build --workspace server",
+    "db:migrate": "npm run migrate --workspace server"
+  }
+}
