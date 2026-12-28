@@ -1,8 +1,10 @@
 import { useEffect, useRef } from 'react'
 import { POSE_LANDMARKS } from '../types/pose'
-import type { PoseLandmarks } from '../types/pose'
+import type { Landmark, PoseLandmarks } from '../types/pose'
 
 const CONNECTIONS: [number, number][] = [
+  [POSE_LANDMARKS.LEFT_EAR, POSE_LANDMARKS.NOSE],
+  [POSE_LANDMARKS.NOSE, POSE_LANDMARKS.RIGHT_EAR],
   [POSE_LANDMARKS.LEFT_SHOULDER, POSE_LANDMARKS.RIGHT_SHOULDER],
   [POSE_LANDMARKS.LEFT_SHOULDER, POSE_LANDMARKS.LEFT_ELBOW],
   [POSE_LANDMARKS.LEFT_ELBOW, POSE_LANDMARKS.LEFT_WRIST],
@@ -28,6 +30,9 @@ interface Props {
   angleLabels?: { x: number; y: number; label: string }[]
 }
 
+/** Hidden joints are guesses, so do not draw them as if they were seen. */
+const isVisible = (landmark: Landmark | undefined) => (landmark?.visibility ?? 0) >= 0.5
+
 /** Draws the joint skeleton + landmark dots on a transparent canvas over the video. */
 export default function SkeletonOverlay({ width, height, landmarks, goodForm, mirrored = true, sourceWidth = 16, sourceHeight = 9, angleLabels = [] }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -38,7 +43,7 @@ export default function SkeletonOverlay({ width, height, landmarks, goodForm, mi
     const ctx = canvas.getContext('2d')
     if (!ctx) return
     ctx.clearRect(0, 0, width, height)
-    if (!landmarks) return
+    if (!landmarks || !width || !height) return
 
     ctx.save()
     if (mirrored) {
@@ -60,7 +65,7 @@ export default function SkeletonOverlay({ width, height, landmarks, goodForm, mi
     for (const [a, b] of CONNECTIONS) {
       const pa = landmarks[a]
       const pb = landmarks[b]
-      if (!pa || !pb) continue
+      if (!isVisible(pa) || !isVisible(pb)) continue
       ctx.beginPath()
       const start = point(pa.x, pa.y)
       const end = point(pb.x, pb.y)
@@ -72,7 +77,7 @@ export default function SkeletonOverlay({ width, height, landmarks, goodForm, mi
     ctx.fillStyle = '#ffffff'
     for (const idx of Object.values(POSE_LANDMARKS)) {
       const p = landmarks[idx]
-      if (!p) continue
+      if (!isVisible(p)) continue
       ctx.beginPath()
       const position = point(p.x, p.y)
       ctx.arc(position.x, position.y, 6, 0, Math.PI * 2)
@@ -83,15 +88,16 @@ export default function SkeletonOverlay({ width, height, landmarks, goodForm, mi
       ctx.fillStyle = '#ffffff'
       ctx.fill()
     }
-    ctx.font = '600 12px sans-serif'
+    ctx.restore()
+    // Drawn after restore(): inside the mirrored transform the text would be backwards.
+    ctx.font = '600 14px sans-serif'
     ctx.textBaseline = 'middle'
+    ctx.fillStyle = '#ffffff'
     for (const angle of angleLabels) {
       const position = point(angle.x, angle.y)
-      ctx.fillStyle = '#ffffff'
-      ctx.fillText(angle.label, position.x + 8, position.y)
+      ctx.fillText(angle.label, (mirrored ? width - position.x : position.x) + 10, position.y)
     }
-    ctx.restore()
   }, [landmarks, width, height, goodForm, mirrored, sourceWidth, sourceHeight, angleLabels])
 
-  return <canvas ref={canvasRef} width={width} height={height} className="absolute inset-0 h-full w-full" />
+  return <canvas ref={canvasRef} width={width} height={height} aria-hidden="true" className="absolute inset-0 h-full w-full" />
 }

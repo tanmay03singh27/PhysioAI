@@ -13,6 +13,16 @@ CREATE TABLE IF NOT EXISTS users (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- One account per address, whatever the capitals. Older databases may already
+-- hold duplicates; those need a person to decide which account to keep.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM users GROUP BY lower(email) HAVING COUNT(*) > 1) THEN
+    RAISE EXCEPTION 'Some accounts differ only by capital letters in their email. Merge or delete them, then run the migration again.';
+  END IF;
+END $$;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower ON users (lower(email));
+
 CREATE TABLE IF NOT EXISTS exercises (
   id TEXT PRIMARY KEY, -- matches the client-side exercise catalog id, e.g. 'knee-extension'
   name TEXT NOT NULL,
@@ -23,6 +33,8 @@ CREATE TABLE IF NOT EXISTS exercises (
   target_sets INT NOT NULL DEFAULT 3,
   estimated_duration_min INT NOT NULL DEFAULT 5
 );
+ALTER TABLE exercises ADD COLUMN IF NOT EXISTS instructions TEXT[] NOT NULL DEFAULT '{}';
+ALTER TABLE exercises ADD COLUMN IF NOT EXISTS camera_positioning TEXT NOT NULL DEFAULT '';
 
 -- A workout session groups one or more exercise sessions performed together
 -- (e.g. a single sitting where the patient does several exercises back-to-back).
@@ -44,6 +56,10 @@ CREATE TABLE IF NOT EXISTS exercise_sessions (
   duration_seconds INT NOT NULL,
   completed_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Nullable: sessions saved before sets and sides were tracked do not have them.
+ALTER TABLE exercise_sessions ADD COLUMN IF NOT EXISTS side TEXT CHECK (side IN ('left', 'right'));
+ALTER TABLE exercise_sessions ADD COLUMN IF NOT EXISTS target_reps INT;
+ALTER TABLE exercise_sessions ADD COLUMN IF NOT EXISTS target_sets INT;
 
 CREATE TABLE IF NOT EXISTS rep_records (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -53,6 +69,9 @@ CREATE TABLE IF NOT EXISTS rep_records (
   violations JSONB NOT NULL DEFAULT '[]',
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- rep_number restarts at 1 in every set.
+ALTER TABLE rep_records ADD COLUMN IF NOT EXISTS set_number INT NOT NULL DEFAULT 1;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_rep_records_unique_rep ON rep_records(session_id, set_number, rep_number);
 
 -- Reserved for a future detailed analytics/reporting layer. The MVP keeps
 -- rep_records as the source of truth and derives progress dynamically, so
@@ -98,6 +117,6 @@ CREATE TABLE IF NOT EXISTS personalized_plans (
 ALTER TABLE personalized_plans ADD COLUMN IF NOT EXISTS name TEXT;
 ALTER TABLE personalized_plans ADD COLUMN IF NOT EXISTS description TEXT;
 
-CREATE INDEX IF NOT EXISTS idx_exercise_sessions_user ON exercise_sessions(user_id);
-CREATE INDEX IF NOT EXISTS idx_rep_records_session ON rep_records(session_id);
+CREATE INDEX IF NOT EXISTS idx_exercise_sessions_user_completed ON exercise_sessions(user_id, completed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_personalized_plans_user ON personalized_plans(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_progress_user_week ON progress(user_id, week_start);

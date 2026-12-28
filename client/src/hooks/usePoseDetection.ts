@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PoseLandmarks } from '../types/pose'
 
+// The WASM runtime must be the same version as the npm package, which is pinned in package.json.
+const WASM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm'
+
 /**
  * Wraps MediaPipe Tasks Vision PoseLandmarker. Loads the WASM runtime + model
  * once, then exposes a `detect(videoEl, timestampMs)` function you call from
@@ -20,9 +23,7 @@ export function usePoseDetection() {
       try {
         const vision = await import('@mediapipe/tasks-vision')
         const { FilesetResolver, PoseLandmarker } = vision
-        const filesetResolver = await FilesetResolver.forVisionTasks(
-          'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm',
-        )
+        const filesetResolver = await FilesetResolver.forVisionTasks(WASM_URL)
         const options = {
           baseOptions: {
             modelAssetPath:

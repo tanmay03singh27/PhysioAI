@@ -6,7 +6,7 @@ const FEEDBACK_COOLDOWN_MS = 3500
 /** Converts measured rule violations into one persistent, prioritized user instruction. */
 export class FeedbackEngine {
   private candidates = new Map<string, { analysis: MovementAnalysis; frames: number }>()
-  private lastFeedbackAt = 0
+  private lastFeedbackAt = -Infinity
   private lastIssue = ''
 
   next(analyses: MovementAnalysis[], timestampMs: number): SessionFeedback | null {
@@ -36,9 +36,16 @@ export class FeedbackEngine {
     }
   }
 
+  /** Says something about a finished attempt straight away, and starts the cooldown for live corrections. */
+  announce(message: string, tone: SessionFeedback['tone'], timestampMs: number): SessionFeedback {
+    this.lastFeedbackAt = timestampMs
+    this.lastIssue = ''
+    return { message, tone, timestampMs }
+  }
+
   reset() {
     this.candidates.clear()
-    this.lastFeedbackAt = 0
+    this.lastFeedbackAt = -Infinity
     this.lastIssue = ''
   }
 }

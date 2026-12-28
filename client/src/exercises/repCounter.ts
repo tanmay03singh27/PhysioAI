@@ -8,7 +8,21 @@ interface RepCounterOptions {
   confirmFrames?: number
 }
 
-function withinThreshold(value: number, t: AngleThreshold): boolean {
+/** Highest and lowest primary angle seen while leaving, and returning to, the start position. */
+export interface RepRange {
+  max: number
+  min: number
+}
+
+export interface RepUpdate {
+  phase: MovementPhase
+  /** True exactly on the frame a repetition completes. */
+  repCompleted: boolean
+  /** Set on the frame the user returns to the start without having reached the end position. */
+  partialRep: RepRange | null
+}
+
+export function withinThreshold(value: number, t: AngleThreshold): boolean {
   if (t.min !== undefined && value < t.min) return false
   if (t.max !== undefined && value > t.max) return false
   return true
@@ -16,18 +30,19 @@ function withinThreshold(value: number, t: AngleThreshold): boolean {
 
 /**
  * A small state machine that turns a stream of primary-joint-angle samples into
- * discrete, de-duplicated repetitions.
+ * discrete, de-duplicated repetitions:
  *
- * IDLE -> START -> MOVING -> END -> (back to) START -> ... -> REP COMPLETE on
- * every START->MOVING->END->START cycle. This avoids counting a rep on every
- * frame and avoids counting partial/incomplete movements.
+ *   idle -> start -> moving -> end -> start (+1 rep)
+ *                       \-> start (partial rep: reported, not counted)
+ *
+ * A rep is only counted on the return to the start, so half a movement never
+ * counts, and every transition must hold for `confirmFrames` frames, so jitter
+ * around a threshold never counts either.
  */
 export class RepCounter {
   private phase: MovementPhase = 'idle'
   private repCount = 0
-  private peakAngleInRep: number | null = null
-  private troughAngleInRep: number | null = null
-  private lastAngle: number | null = null
+  private range: RepRange | null = null
   private startStreak = 0
   private endStreak = 0
   private readonly confirmFrames: number
@@ -45,83 +60,71 @@ export class RepCounter {
   }
 
   reset() {
-    this.phase = 'idle'
+    this.abandonRep()
     this.repCount = 0
-    this.peakAngleInRep = null
-    this.troughAngleInRep = null
-    this.lastAngle = null
+  }
+
+  /** Forgets the rep in progress (pause, lost tracking) but keeps the count. */
+  abandonRep() {
+    this.phase = 'idle'
+    this.range = null
     this.startStreak = 0
     this.endStreak = 0
   }
 
-  /**
-   * Feed one smoothed primary-angle sample. Returns `true` exactly on the
-   * frame a repetition completes.
-   */
-  update(angle: number): { repCompleted: boolean; phase: MovementPhase } {
+  /** Feed one smoothed primary-angle sample. */
+  update(angle: number): RepUpdate {
     const atStart = withinThreshold(angle, this.opts.startThreshold)
     const atEnd = withinThreshold(angle, this.opts.endThreshold)
-    let repCompleted = false
-
     this.startStreak = atStart ? this.startStreak + 1 : 0
     this.endStreak = atEnd ? this.endStreak + 1 : 0
 
-    this.peakAngleInRep =
-      this.peakAngleInRep === null ? angle : Math.max(this.peakAngleInRep, angle)
-    this.troughAngleInRep =
-      this.troughAngleInRep === null ? angle : Math.min(this.troughAngleInRep, angle)
+    const range: RepRange = this.range
+      ? { max: Math.max(this.range.max, angle), min: Math.min(this.range.min, angle) }
+      : { max: angle, min: angle }
+    this.range = range
+    const moved = range.max - range.min
+    const backAtStart = this.startStreak >= this.confirmFrames
+
+    let repCompleted = false
+    let partialRep: RepRange | null = null
 
     switch (this.phase) {
       case 'idle':
       case 'rest':
-        if (this.startStreak >= this.confirmFrames) {
-          this.phase = 'start'
-          this.peakAngleInRep = angle
-          this.troughAngleInRep = angle
-        }
+        if (backAtStart) this.beginAtStart(angle)
         break
 
       case 'start':
-        // Require real movement away from the start position before we trust "moving".
-        // Using a fraction (30%) of the full required delta avoids waiting for the
-        // complete range of motion before acknowledging the athlete has begun.
-        if (!atStart) {
-          const movedEnough =
-            this.peakAngleInRep !== null &&
-            this.troughAngleInRep !== null &&
-            Math.abs(this.peakAngleInRep - this.troughAngleInRep) >= this.opts.minMovementDelta * 0.3
-          if (movedEnough) this.phase = 'moving'
-        }
+        // 30% of the required movement is enough to say the user has set off.
+        if (!atStart && moved >= this.opts.minMovementDelta * 0.3) this.phase = 'moving'
         break
 
       case 'moving':
-        // Transition to "end" once the target position is reached and held for
-        // `confirmFrames`. Whether the movement counts as a full rep is decided
-        // when the athlete returns to the start position (see the 'end' case below) —
-        // this prevents counting a rep on the outbound half of the movement alone.
         if (this.endStreak >= this.confirmFrames) {
           this.phase = 'end'
+        } else if (backAtStart) {
+          partialRep = range
+          this.beginAtStart(angle)
         }
         break
 
       case 'end':
-        if (this.startStreak >= this.confirmFrames) {
-          const movedEnough =
-            this.peakAngleInRep !== null &&
-            this.troughAngleInRep !== null &&
-            Math.abs(this.peakAngleInRep - this.troughAngleInRep) >= this.opts.minMovementDelta
-          if (movedEnough) {
+        if (backAtStart) {
+          if (moved >= this.opts.minMovementDelta) {
             this.repCount += 1
             repCompleted = true
           }
-          this.phase = 'start'
-          this.peakAngleInRep = angle
-          this.troughAngleInRep = angle
+          this.beginAtStart(angle)
         }
         break
     }
 
-    this.lastAngle = angle
-    return { repCompleted, phase: this.phase }
+    return { phase: this.phase, repCompleted, partialRep }
+  }
+
+  private beginAtStart(angle: number) {
+    this.phase = 'start'
+    this.range = { max: angle, min: angle }
   }
 }
