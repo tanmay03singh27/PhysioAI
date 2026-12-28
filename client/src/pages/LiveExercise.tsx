@@ -48,7 +48,10 @@ export default function LiveExercise() {
 
 function LiveSession({ exercise }: { exercise: ExerciseDefinition }) {
   const { user } = useAuth()
-  const { videoRef, attachVideo, ready: cameraReady, error: cameraError, start: startCamera, stop: stopCamera } = useCamera()
+  const {
+    videoRef, attachVideo, ready: cameraReady, error: cameraError, cameras, cameraId,
+    start: startCamera, selectCamera, stop: stopCamera,
+  } = useCamera()
   const { detect, modelReady, loadError, multiplePeople } = usePoseDetection()
   const { enabled: voiceEnabled, setEnabled: setVoiceEnabled, speak } = useSpeech()
   const { ref: containerRef, size: containerSize } = useElementSize<HTMLDivElement>()
@@ -187,6 +190,11 @@ function LiveSession({ exercise }: { exercise: ExerciseDefinition }) {
     }
   }
 
+  const changeCamera = async (deviceId: string) => {
+    // The new camera sees the user from another angle, so a half-finished rep cannot continue.
+    if (await selectCamera(deviceId)) engineRef.current?.interrupt()
+  }
+
   if (state === 'setup') {
     return (
       <div className="mx-auto max-w-xl px-4 py-12 text-center sm:px-6">
@@ -318,6 +326,20 @@ function LiveSession({ exercise }: { exercise: ExerciseDefinition }) {
               <input type="checkbox" checked={voiceEnabled} onChange={(e) => setVoiceEnabled(e.target.checked)} />
             </label>
           </div>
+
+          {cameras.length > 1 && (
+            <label className="mt-4 block text-sm text-ink-500">
+              Camera
+              <select
+                value={cameraId ?? ''}
+                onChange={(e) => void changeCamera(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-ink-900/10 bg-white px-3 py-2 text-ink-900"
+              >
+                {cameras.map((camera) => <option key={camera.deviceId} value={camera.deviceId}>{camera.label}</option>)}
+              </select>
+            </label>
+          )}
+          {cameraError && <p role="alert" className="mt-2 text-sm text-red-600">{CAMERA_ERRORS[cameraError]}</p>}
 
           {import.meta.env.DEV && frame && <Diagnostics frame={frame} definitions={trackedAngles} />}
 
