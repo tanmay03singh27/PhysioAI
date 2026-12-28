@@ -170,7 +170,7 @@ On Render's free plan the API sleeps after 15 minutes without traffic and needs 
 ## Limitations
 
 - The camera sees two dimensions. Angles are only right when you move side-on to it (front-on for the neck exercise), as the instructions ask.
-- The thresholds are engineering choices, tested with synthetic poses. There is no measured accuracy on real people.
+- The thresholds are engineering choices, tested with synthetic poses. There is no measured accuracy on real people. The exercises have not yet been checked on a live webcam with a person either.
 - Six exercises, in four body areas. None are "Advanced".
 - One person at a time. Loose clothing, poor light or hidden joints reduce tracking.
 - The pose model and its runtime load from public CDNs, so the first session needs internet access.
