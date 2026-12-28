@@ -1,8 +1,8 @@
 import { Link } from 'react-router-dom'
-import { EXERCISES } from '../exercises'
+import { EXERCISES } from '../exercises/library'
 
 const STEPS = [
-  { title: 'Choose your exercise', desc: 'Pick from a library of physiotherapist-informed movements.' },
+  { title: 'Choose your exercise', desc: 'Pick from a small library of common movements.' },
   { title: 'Position your camera', desc: "We'll show you exactly how to frame your body for accurate tracking." },
   { title: 'AI detects your body movement', desc: 'Pose detection runs locally in your browser, in real time.' },
   { title: 'Perform the exercise', desc: 'Follow along with live skeleton tracking and rep counting.' },
@@ -11,7 +11,7 @@ const STEPS = [
 ]
 
 const FEATURES = [
-  { title: 'Real-time pose tracking', desc: 'Detects shoulders, elbows, wrists, hips, knees and ankles using on-device computer vision.' },
+  { title: 'Real-time pose tracking', desc: 'Tracks shoulders, elbows, wrists, hips, knees and ankles using on-device computer vision.' },
   { title: 'Automatic rep counting', desc: 'A state-machine engine counts full, controlled repetitions — not jittery false counts.' },
   { title: 'Transparent form scoring', desc: 'Range of motion, alignment, control and stability combine into one explainable score.' },
   { title: 'Voice + visual feedback', desc: 'Get corrections as they happen, on-screen and optionally spoken aloud.' },
@@ -39,7 +39,7 @@ export default function Landing() {
               No wearables. No sensors. Just your existing laptop or phone camera.
             </p>
           </div>
-          <div className="card flex aspect-video items-center justify-center bg-gradient-to-br from-brand-50 to-white text-6xl">
+          <div className="card flex aspect-video items-center justify-center bg-gradient-to-br from-brand-50 to-white text-6xl" aria-hidden="true">
             🧍‍♂️📷🦴
           </div>
         </div>
@@ -102,8 +102,8 @@ export default function Landing() {
         <h2 className="mb-10 text-center text-3xl font-extrabold text-ink-900">Why Physio AI</h2>
         <div className="grid gap-6 sm:grid-cols-3">
           <div className="card"><h3 className="font-semibold">Accessible</h3><p className="mt-1 text-sm text-ink-500">No expensive sensors or wearables — just the camera you already have.</p></div>
-          <div className="card"><h3 className="font-semibold">Private by design</h3><p className="mt-1 text-sm text-ink-500">Pose analysis runs on-device. Raw video is never stored by default.</p></div>
-          <div className="card"><h3 className="font-semibold">Built to guide, not diagnose</h3><p className="mt-1 text-sm text-ink-500">Movement feedback and progress tracking that complements professional care.</p></div>
+          <div className="card"><h3 className="font-semibold">Private by design</h3><p className="mt-1 text-sm text-ink-500">Pose analysis runs on your device. Video is never uploaded or stored.</p></div>
+          <div className="card"><h3 className="font-semibold">Built to guide, not diagnose</h3><p className="mt-1 text-sm text-ink-500">Movement feedback and progress tracking. It does not replace professional care.</p></div>
         </div>
       </section>
 
@@ -114,8 +114,8 @@ export default function Landing() {
           <p className="mt-2 text-sm text-amber-900/80">
             Physio AI provides exercise guidance and movement feedback. It is not a substitute for
             professional medical or physiotherapy advice. Always consult a qualified physiotherapist
-            or healthcare professional for diagnosis and personalized medical advice. Stop immediately
-            if you experience pain.
+            or healthcare professional for diagnosis and personalized medical advice. The exercises and thresholds have
+            not been reviewed by a physiotherapist. Stop immediately if you experience pain.
           </p>
         </div>
       </section>
@@ -124,7 +124,7 @@ export default function Landing() {
       <section className="bg-brand-600 py-16 text-center text-white">
         <h2 className="text-3xl font-extrabold">Ready to move better?</h2>
         <p className="mt-2 text-brand-50">Start your first AI-guided session in under a minute.</p>
-        <Link to="/register" className="btn-primary mt-6 inline-flex bg-white px-6 py-3 text-base text-brand-700 hover:bg-brand-50">
+        <Link to="/register" className="mt-6 inline-flex rounded-xl bg-white px-6 py-3 text-base font-semibold text-brand-700 hover:bg-brand-50">
           Start Free
         </Link>
       </section>

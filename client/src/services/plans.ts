@@ -1,59 +1,50 @@
 import api, { DEMO_MODE } from './api'
+import * as demo from './demoStore'
+import { isFoundOrMissing } from './sessions'
 
-export interface PlanResponse {
-  plan: {
-    id: string
-    name: string
-    description: string
-    bodyArea: string
-    difficulty: string
-    durationMinutes: number
-    goal: string
-    exerciseIds: string[]
-    createdAt: string
-    updatedAt: string
-  }
-  disclaimer?: string
-}
-
-export async function createPlan(payload: {
+export interface NewPlan {
   bodyArea: string
   difficulty: string
   durationMinutes: number
   goal: string
-  exerciseIds?: string[]
+  exerciseIds: string[]
   name?: string
-  description?: string
-}): Promise<PlanResponse> {
-  if (DEMO_MODE) {
-    return {
-      plan: {
-        id: 'demo-plan',
-        name: payload.name || `${payload.difficulty} ${payload.bodyArea} plan`,
-        description: payload.description || `A ${payload.durationMinutes}-minute plan for ${payload.goal.toLowerCase()} focused on ${payload.bodyArea.toLowerCase()}.`,
-        bodyArea: payload.bodyArea,
-        difficulty: payload.difficulty,
-        durationMinutes: payload.durationMinutes,
-        goal: payload.goal,
-        exerciseIds: payload.exerciseIds || [],
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      },
-      disclaimer: 'Demo plan created locally.',
-    }
-  }
-  const { data } = await api.post<PlanResponse>('/plans', payload)
-  return data
 }
 
-export async function listPlans() {
-  if (DEMO_MODE) return []
-  const { data } = await api.get<PlanResponse['plan'][]>('/plans')
-  return data
+export interface PlanDetails extends NewPlan {
+  id: string
+  name: string
+  description: string
+  createdAt: string
+  updatedAt: string
 }
 
-export async function getPlanById(id: string) {
-  if (DEMO_MODE) return null
-  const { data } = await api.get<PlanResponse>(`/plans/${id}`)
+export async function createPlan(plan: NewPlan): Promise<PlanDetails> {
+  if (DEMO_MODE) return demo.createPlan(plan)
+  const { data } = await api.post<{ plan: PlanDetails }>('/plans', plan)
   return data.plan
+}
+
+export async function listPlans(): Promise<PlanDetails[]> {
+  if (DEMO_MODE) return demo.listPlans()
+  const { data } = await api.get<PlanDetails[]>('/plans')
+  return data
+}
+
+/** Returns null when the plan does not exist (or belongs to someone else). */
+export async function getPlanById(id: string): Promise<PlanDetails | null> {
+  if (DEMO_MODE) return demo.getPlan(id)
+  const { data, status } = await api.get(`/plans/${encodeURIComponent(id)}`, { validateStatus: isFoundOrMissing })
+  return status === 200 ? data.plan : null
+}
+
+export async function renamePlan(id: string, name: string): Promise<PlanDetails> {
+  if (DEMO_MODE) return demo.renamePlan(id, name)
+  const { data } = await api.put<{ plan: PlanDetails }>(`/plans/${id}`, { name })
+  return data.plan
+}
+
+export async function deletePlan(id: string): Promise<void> {
+  if (DEMO_MODE) return demo.deletePlan(id)
+  await api.delete(`/plans/${id}`)
 }

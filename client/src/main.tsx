@@ -21,7 +21,7 @@ class AppErrorBoundary extends React.Component<React.PropsWithChildren, { error:
       return (
         <main className="mx-auto max-w-xl px-6 py-16 text-center">
           <h1 className="text-2xl font-bold text-ink-900">Physio AI could not load</h1>
-          <p className="mt-3 text-ink-500">Refresh the page. If the problem continues, check the browser console and confirm you are running the Vite development server.</p>
+          <p className="mt-3 text-ink-500">Something went wrong while showing this page. Refreshing usually fixes it.</p>
           {import.meta.env.DEV && <p className="mt-4 text-left text-xs text-red-600">{this.state.error.message}</p>}
         </main>
       )

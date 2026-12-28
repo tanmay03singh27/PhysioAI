@@ -1,112 +1,109 @@
-import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
-import { createPlan } from '../services/plans'
-import { EXERCISES, getExerciseById } from '../exercises'
-import type { BodyArea, Difficulty, ExerciseDefinition } from '../types/exercise'
+import { useCallback, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import SavedPlan from '../components/SavedPlan'
+import StatusMessage from '../components/StatusMessage'
+import { EXERCISES } from '../exercises/library'
+import { useAsyncData } from '../hooks/useAsyncData'
+import { DEMO_MODE, getApiErrorMessage } from '../services/api'
+import { createPlan, listPlans } from '../services/plans'
+import type { BodyArea, Difficulty } from '../types/exercise'
+import { availableAreas, availableDifficulties, choosePlanExercises, totalMinutes } from '../utils/catalogue'
 
-const AREAS: BodyArea[] = ['Neck', 'Shoulder', 'Back', 'Hip', 'Knee', 'Ankle', 'General Mobility']
-const DIFFICULTIES: Difficulty[] = ['Beginner', 'Intermediate', 'Advanced']
-const GOALS = ['Pain relief', 'Mobility', 'Strength', 'Post-injury recovery']
+// Only a label on the plan. It does not change which exercises are chosen.
+const GOALS = ['Mobility', 'Strength', 'General fitness']
+const AREAS = availableAreas(EXERCISES)
 
 export default function Plan() {
+  const navigate = useNavigate()
+  const load = useCallback(() => listPlans(), [])
+  const { data: plans, setData: setPlans, loading, error, reload } = useAsyncData(load, 'Your plans could not be loaded.')
+
   const [area, setArea] = useState<BodyArea>('Knee')
   const [difficulty, setDifficulty] = useState<Difficulty>('Beginner')
-  const [duration, setDuration] = useState(15)
+  const [minutes, setMinutes] = useState(15)
   const [goal, setGoal] = useState(GOALS[0])
-  const [plan, setPlan] = useState<Awaited<ReturnType<typeof createPlan>>['plan'] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const [createError, setCreateError] = useState<string | null>(null)
 
-  const bodyExerciseIds = useMemo(
-    () => EXERCISES.filter((e) => e.bodyArea === area && (difficulty === 'Beginner' ? true : e.difficulty === difficulty)).slice(0, 3).map((ex) => ex.id),
-    [area, difficulty],
-  )
+  const difficulties = availableDifficulties(EXERCISES, area)
+  const chosen = choosePlanExercises(EXERCISES, area, difficulty, minutes)
 
-  const planExercises = plan ? plan.exerciseIds.map((id) => getExerciseById(id)).filter((ex): ex is ExerciseDefinition => Boolean(ex)) : []
+  const changeArea = (next: BodyArea) => {
+    setArea(next)
+    const options = availableDifficulties(EXERCISES, next)
+    if (!options.includes(difficulty)) setDifficulty(options[0])
+  }
 
-  const handleGenerate = async () => {
-    setError(null)
-    setLoading(true)
+  const create = async () => {
+    setCreating(true)
+    setCreateError(null)
     try {
-      const response = await createPlan({
-        bodyArea: area,
-        difficulty,
-        durationMinutes: duration,
-        goal,
-        exerciseIds: bodyExerciseIds,
+      const plan = await createPlan({
+        bodyArea: area, difficulty, durationMinutes: minutes, goal, exerciseIds: chosen.map((exercise) => exercise.id),
       })
-      setPlan(response.plan)
-    } catch {
-      setError('Unable to create your plan right now. Please try again later.')
-    } finally {
-      setLoading(false)
+      navigate(`/plan/${plan.id}`)
+    } catch (cause) {
+      setCreateError(getApiErrorMessage(cause, 'Your plan could not be created. Please try again.'))
+      setCreating(false)
     }
   }
 
   return (
-    <div className="mx-auto max-w-5xl px-6 py-12">
-      <h1 className="text-3xl font-extrabold text-ink-900">Your Physio Plan</h1>
-      <p className="mt-1 text-ink-500">Tell us your goals and we'll build a simple, structured session that is saved to your account.</p>
+    <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6">
+      <h1 className="text-3xl font-extrabold text-ink-900">Your plans</h1>
+      <p className="mt-1 text-ink-500">Pick a body area and we list matching exercises that fit your time. Plans are saved {DEMO_MODE ? 'in this browser' : 'to your account'}.</p>
 
-      <div className="card mt-6 grid gap-6 sm:grid-cols-2">
-        <div>
-          <label className="text-sm font-medium text-ink-700">Target body area</label>
-          <select value={area} onChange={(e) => setArea(e.target.value as BodyArea)} className="mt-1 w-full rounded-xl border border-ink-900/10 px-3 py-2 text-sm">
-            {AREAS.map((a) => <option key={a}>{a}</option>)}
-          </select>
+      <section aria-labelledby="new-plan" className="card mt-6">
+        <h2 id="new-plan" className="text-lg font-bold text-ink-900">New plan</h2>
+        <div className="mt-4 grid gap-6 sm:grid-cols-2">
+          <label className="text-sm font-medium text-ink-700">
+            Body area
+            <select value={area} onChange={(e) => changeArea(e.target.value as BodyArea)} className="field">
+              {AREAS.map((a) => <option key={a}>{a}</option>)}
+            </select>
+          </label>
+          <label className="text-sm font-medium text-ink-700">
+            Difficulty
+            <select value={difficulty} onChange={(e) => setDifficulty(e.target.value as Difficulty)} className="field">
+              {difficulties.map((d) => <option key={d}>{d}</option>)}
+            </select>
+          </label>
+          <label className="text-sm font-medium text-ink-700">
+            Time available: {minutes} minutes
+            <input type="range" min={5} max={30} step={5} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} className="mt-3 block w-full" />
+          </label>
+          <label className="text-sm font-medium text-ink-700">
+            Goal
+            <select value={goal} onChange={(e) => setGoal(e.target.value)} className="field">
+              {GOALS.map((g) => <option key={g}>{g}</option>)}
+            </select>
+          </label>
         </div>
-        <div>
-          <label className="text-sm font-medium text-ink-700">Difficulty</label>
-          <select value={difficulty} onChange={(e) => setDifficulty(e.target.value as Difficulty)} className="mt-1 w-full rounded-xl border border-ink-900/10 px-3 py-2 text-sm">
-            {DIFFICULTIES.map((d) => <option key={d}>{d}</option>)}
-          </select>
+        <p className="mt-4 text-sm text-ink-700" aria-live="polite">
+          Includes {chosen.map((exercise) => exercise.name).join(' and ')}, about {totalMinutes(chosen)} minutes.
+        </p>
+        <button type="button" onClick={create} disabled={creating} className="btn-primary mt-4">{creating ? 'Creating plan…' : 'Create plan'}</button>
+        {createError && <p role="alert" className="mt-3 text-sm text-red-600">{createError}</p>}
+      </section>
+
+      <section aria-labelledby="saved-plans" className="mt-10">
+        <h2 id="saved-plans" className="text-lg font-bold text-ink-900">Saved plans</h2>
+        <div className="mt-4 space-y-3">
+          {loading && <StatusMessage>Loading your plans…</StatusMessage>}
+          {error && <StatusMessage tone="error" onRetry={reload}>{error}</StatusMessage>}
+          {plans?.length === 0 && <StatusMessage>No saved plans yet. Create your first one above.</StatusMessage>}
+          <ul className="space-y-3">
+            {plans?.map((plan) => (
+              <SavedPlan
+                key={plan.id}
+                plan={plan}
+                onChanged={(changed) => setPlans(plans.map((p) => (p.id === changed.id ? changed : p)))}
+                onDeleted={(id) => setPlans(plans.filter((p) => p.id !== id))}
+              />
+            ))}
+          </ul>
         </div>
-        <div>
-          <label className="text-sm font-medium text-ink-700">Session duration (minutes)</label>
-          <input type="range" min={5} max={30} step={5} value={duration} onChange={(e) => setDuration(Number(e.target.value))} className="mt-3 w-full" />
-          <p className="text-xs text-ink-500">{duration} minutes</p>
-        </div>
-        <div>
-          <label className="text-sm font-medium text-ink-700">Goal</label>
-          <select value={goal} onChange={(e) => setGoal(e.target.value)} className="mt-1 w-full rounded-xl border border-ink-900/10 px-3 py-2 text-sm">
-            {GOALS.map((g) => <option key={g}>{g}</option>)}
-          </select>
-        </div>
-      </div>
-
-      <button onClick={handleGenerate} disabled={loading} className="btn-primary mt-6">
-        {loading ? 'Generating plan…' : 'Generate my plan'}
-      </button>
-
-      {error && <p className="mt-4 text-sm text-red-600">{error}</p>}
-
-      {plan && (
-        <div className="mt-8">
-          <div className="mb-6 rounded-3xl border border-brand-200 bg-brand-50 p-6">
-            <h2 className="text-xl font-bold text-brand-900">{plan.name}</h2>
-            <p className="mt-2 text-sm text-brand-800">{plan.description}</p>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-3">
-            {planExercises.length > 0 ? (
-              planExercises.map((ex) => (
-                <div key={ex.id} className="card">
-                  <div className="mb-2 text-3xl">{ex.imageEmoji}</div>
-                  <h3 className="font-semibold text-ink-900">{ex.name}</h3>
-                  <p className="text-xs text-ink-500">{ex.targetSets} sets × {ex.targetReps} reps</p>
-                  <Link to={`/exercise/${ex.id}`} className="btn-secondary mt-3 w-full text-xs">Start</Link>
-                </div>
-              ))
-            ) : (
-              <div className="card col-span-3 text-sm text-ink-500">No exercises were available for this plan. You can still resume by selecting exercises from the library.</div>
-            )}
-          </div>
-
-          <p className="mt-6 rounded-lg bg-amber-50 px-4 py-3 text-xs text-amber-900">
-            This plan is created for your account and saved on the server. It is exercise guidance, not a medical diagnosis.
-          </p>
-        </div>
-      )}
+      </section>
     </div>
   )
 }

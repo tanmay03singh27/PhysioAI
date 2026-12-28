@@ -1,39 +1,31 @@
 import { useEffect, useState } from 'react'
-import { useParams, Link, Navigate } from 'react-router-dom'
-import { getExerciseById as getLocalExerciseById } from '../exercises'
+import { useParams, Link } from 'react-router-dom'
+import { getExerciseById as getLocalExerciseById } from '../exercises/library'
 import { getExerciseById as fetchRemoteExercise } from '../services/exercises'
 import type { ExerciseDefinition } from '../types/exercise'
+import NotFound from './NotFound'
 
 export default function ExerciseDetail() {
-  const { id } = useParams()
-  const [exercise, setExercise] = useState<ExerciseDefinition | null>(null)
-  const [loading, setLoading] = useState(true)
+  const { id = '' } = useParams()
+  const local = getLocalExerciseById(id)
+  const [remote, setRemote] = useState<ExerciseDefinition | null>(null)
 
   useEffect(() => {
-    if (!id) return
-    const localExercise = getLocalExerciseById(id)
-    fetchRemoteExercise(id)
-      .then((remote) => {
-        if (remote) setExercise(remote)
-        else setExercise(localExercise ?? null)
-      })
-      .catch(() => setExercise(localExercise ?? null))
-      .finally(() => setLoading(false))
+    let mounted = true
+    void fetchRemoteExercise(id).then((exercise) => { if (mounted) setRemote(exercise) })
+    return () => { mounted = false }
   }, [id])
 
-  if (!id) return <Navigate to="/exercises" replace />
-  if (!loading && !exercise) return <Navigate to="/exercises" replace />
-  if (!exercise) {
-    return <div className="mx-auto max-w-7xl px-6 py-16 text-center text-ink-500">Loading exercise…</div>
-  }
+  if (!local) return <NotFound message="There is no exercise with that name." />
+  const exercise = remote?.id === id ? remote : local
 
   return (
-    <div className="mx-auto max-w-4xl px-6 py-12">
+    <div className="mx-auto max-w-4xl px-4 py-10 sm:px-6">
       <div className="mb-6 flex items-center gap-2 text-sm">
         <span className="badge">{exercise.bodyArea}</span>
         <span className="badge bg-ink-900/5 text-ink-700">{exercise.difficulty}</span>
       </div>
-      <div className="flex items-start gap-6">
+      <div className="flex flex-col items-start gap-4 sm:flex-row sm:gap-6">
         <div className="flex h-24 w-24 flex-shrink-0 items-center justify-center rounded-xl bg-brand-50 text-5xl">
           {exercise.imageEmoji}
         </div>
@@ -45,20 +37,20 @@ export default function ExerciseDetail() {
 
       <div className="mt-8 grid gap-6 sm:grid-cols-2">
         <div className="card">
-          <h3 className="font-semibold text-ink-900">Instructions</h3>
+          <h2 className="font-semibold text-ink-900">Instructions</h2>
           <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-ink-500">
             {exercise.instructions.map((i) => <li key={i}>{i}</li>)}
           </ol>
         </div>
         <div className="card">
-          <h3 className="font-semibold text-ink-900">Benefits</h3>
+          <h2 className="font-semibold text-ink-900">Benefits</h2>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-ink-500">
             {exercise.benefits.map((b) => <li key={b}>{b}</li>)}</ul>
         </div>
       </div>
 
       <div className="card mt-6 border-brand-200 bg-brand-50">
-        <h3 className="font-semibold text-brand-900">Camera positioning</h3>
+        <h2 className="font-semibold text-brand-900">Camera positioning</h2>
         <p className="mt-1 text-sm text-brand-800">{exercise.cameraPositioning}</p>
       </div>
 

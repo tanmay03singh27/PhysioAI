@@ -1,6 +1,6 @@
 import { FormEvent, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { useAuth } from '../context/AuthContext'
+import { useAuth } from '../context/authContextValue'
 import { DEMO_MODE, getApiErrorMessage } from '../services/api'
 
 export default function Register() {
@@ -31,39 +31,39 @@ export default function Register() {
   return (
     <div className="mx-auto flex min-h-[70vh] max-w-md flex-col justify-center px-6 py-16">
       <h1 className="text-2xl font-extrabold text-ink-900">Create your account</h1>
-      <p className="mt-1 text-sm text-ink-500">Start your AI-guided physiotherapy journey.</p>
+      <p className="mt-1 text-sm text-ink-500">Save your sessions and follow your progress.</p>
       {DEMO_MODE && (
         <p className="mt-3 rounded-lg bg-brand-50 px-3 py-2 text-xs text-brand-700">
           Demo mode: no backend configured — this creates a local demo session only.
         </p>
       )}
       <form onSubmit={handleSubmit} className="mt-6 space-y-4">
-        <div>
-          <label className="text-sm font-medium text-ink-700">Full name</label>
-          <input required value={name} onChange={(e) => setName(e.target.value)}
-            className="mt-1 w-full rounded-xl border border-ink-900/10 px-3 py-2 text-sm outline-none focus:border-brand-500" />
-        </div>
-        <div>
-          <label className="text-sm font-medium text-ink-700">Email</label>
-          <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)}
-            className="mt-1 w-full rounded-xl border border-ink-900/10 px-3 py-2 text-sm outline-none focus:border-brand-500" />
-        </div>
-        <div>
-          <label className="text-sm font-medium text-ink-700">Age</label>
+        <label className="block text-sm font-medium text-ink-700">
+          Full name
+          <input required maxLength={100} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)}
+            className="field" />
+        </label>
+        <label className="block text-sm font-medium text-ink-700">
+          Email
+          <input required type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)}
+            className="field" />
+        </label>
+        <label className="block text-sm font-medium text-ink-700">
+          Age
           <input required type="number" min={12} max={120} value={age} onChange={(e) => setAge(Number(e.target.value))}
-            className="mt-1 w-full rounded-xl border border-ink-900/10 px-3 py-2 text-sm outline-none focus:border-brand-500" />
-        </div>
-        <div>
-          <label className="text-sm font-medium text-ink-700">Physical or recovery notes (optional)</label>
-          <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={3}
-            className="mt-1 w-full rounded-xl border border-ink-900/10 px-3 py-2 text-sm outline-none focus:border-brand-500" />
-        </div>
-        <div>
-          <label className="text-sm font-medium text-ink-700">Password</label>
-          <input required minLength={8} type="password" value={password} onChange={(e) => setPassword(e.target.value)}
-            className="mt-1 w-full rounded-xl border border-ink-900/10 px-3 py-2 text-sm outline-none focus:border-brand-500" />
-        </div>
-        {error && <p className="text-sm text-red-600">{error}</p>}
+            className="field" />
+        </label>
+        <label className="block text-sm font-medium text-ink-700">
+          Physical or recovery notes (optional)
+          <textarea maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} rows={3}
+            className="field" />
+        </label>
+        <label className="block text-sm font-medium text-ink-700">
+          Password
+          <input required minLength={8} type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)}
+            className="field" />
+        </label>
+        {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
         <button type="submit" disabled={loading} className="btn-primary w-full">
           {loading ? 'Creating account…' : 'Create account'}
         </button>

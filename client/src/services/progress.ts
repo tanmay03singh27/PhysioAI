@@ -1,4 +1,6 @@
 import api, { DEMO_MODE } from './api'
+import * as demo from './demoStore'
+import { userTimeZone } from '../utils/days'
 
 export interface ProgressSummary {
   totalSessions: number
@@ -11,36 +13,15 @@ export interface ProgressSummary {
     formScore: number
     durationMinutes: number
     completedAt: string
+    isSample?: boolean
   }>
-  weeklyProgress: Array<{ day: string; formScore: number; reps: number }>
+  /** formScore is null on days without a session. */
+  weeklyProgress: Array<{ date: string; day: string; formScore: number | null; reps: number }>
   recommended: string[]
 }
 
-const emptyProgress: ProgressSummary = {
-  totalSessions: 0,
-  totalExerciseMinutes: 0,
-  averageFormScore: 0,
-  currentStreakDays: 0,
-  recentSessions: [],
-  weeklyProgress: Array.from({ length: 7 }, (_, index) => ({
-    day: new Date(Date.now() - (6 - index) * 24 * 60 * 60 * 1000).toLocaleDateString('en-US', { weekday: 'short' }),
-    formScore: 0,
-    reps: 0,
-  })),
-  recommended: [],
-}
-
 export async function fetchProgress(): Promise<ProgressSummary> {
-  if (DEMO_MODE) {
-    return emptyProgress
-  }
-  if (import.meta.env.DEV) console.debug('[Dashboard] GET /api/progress')
-  try {
-    const { data } = await api.get<ProgressSummary>('/progress')
-    if (import.meta.env.DEV) console.debug('[Dashboard] GET /api/progress response', data)
-    return data
-  } catch (error) {
-    console.error('[Dashboard] GET /api/progress failed.', error)
-    throw error
-  }
+  if (DEMO_MODE) return demo.getProgress()
+  const { data } = await api.get<ProgressSummary>('/progress', { params: { tz: userTimeZone() } })
+  return data
 }
