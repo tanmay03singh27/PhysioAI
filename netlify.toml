@@ -1,0 +1,15 @@
+# Client only. The API runs on a separate Node host.
+# In the Netlify site settings, set VITE_API_URL to https://<your-api-host>/api
+# before building. Leave it out to publish the demo-mode version.
+[build]
+  command = "npm run build --workspace client"
+  publish = "client/dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+# Single-page app: React Router handles every path that is not a real file.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

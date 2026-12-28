@@ -1,0 +1,35 @@
+# Render Blueprint for the API and its database.
+# Free web services cannot run a pre-deploy command, so the start command applies
+# the migration first. It is safe to run on every start.
+services:
+  - type: web
+    name: physio-ai-api
+    runtime: node
+    plan: free
+    # NODE_ENV=production would skip devDependencies, which the TypeScript build needs.
+    buildCommand: npm ci --include=dev && npm run build:server
+    startCommand: npm run db:migrate:prod && npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: physio-ai-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      # Asked for in the dashboard: the address of the deployed client.
+      - key: CLIENT_ORIGIN
+        sync: false
+      # Check after deploying, see "Deployment" in the README.
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      - key: AI_API_KEY
+        sync: false
+
+databases:
+  - name: physio-ai-db
+    plan: free

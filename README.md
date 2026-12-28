@@ -1,152 +1,179 @@
-# Physio AI — AI-Powered Physiotherapy Coach
+# Physio AI
 
-Real-time AI-powered physiotherapy guidance using nothing more than a laptop or phone camera. No wearables, no specialized sensors.
+A web app that watches you exercise through your webcam, counts your reps, and tells you what to correct. The pose detection runs in your browser, so video never leaves your device.
 
-> **Healthcare disclaimer:** Physio AI provides exercise guidance and movement feedback. It is **not** a substitute for professional medical or physiotherapy advice. Always consult a qualified physiotherapist or healthcare professional for diagnosis and personalized care. Stop immediately if you experience pain.
+**Live demo:** _TODO: add the Netlify link here_
 
----
+<!-- TODO: add screenshots here, for example:
+![Live session](docs/live-session.png)
+![Dashboard](docs/dashboard.png)
+-->
 
-## 1. Project overview
+> **Medical disclaimer.** Physio AI is a student portfolio project. It gives general exercise guidance and is not a medical device. It does not diagnose, treat or replace a physiotherapist or doctor. The exercises, thresholds and scores have **not been reviewed by a physiotherapist** and have not been clinically tested. Stop if anything hurts. If you have severe pain, numbness or sudden weakness, seek medical care.
 
-Physio AI lets a patient pick a physiotherapy exercise, see live camera + skeleton overlay tracking, get automatic rep counting and a transparent form score, receive real-time text/voice corrections, and track progress over time on a dashboard.
+## Features
 
-## 2. Features
+- **Six exercises**: knee extension, straight leg raise, squat, shoulder raise, arm curl and neck tilt, each with a left/right choice where it matters
+- **Live tracking**: skeleton overlay, rep counting, on-screen corrections and optional voice
+- **Sets** with a rest timer that starts the next set for you
+- **Form score** for every rep, with the reasons behind it
+- **Dashboard** with charts, a daily streak and recent sessions, using your own timezone
+- **Session history** down to each rep, and **saved plans** you can open, rename and delete
+- **Nothing lost when saving fails**: the session is kept on the device and can be sent again without creating a duplicate
+- **Assistant** that answers from the exercise catalogue, or through an AI model if you add an API key. Warning signs such as severe pain always get a fixed "stop and seek medical care" reply
+- **Demo mode** without any server: data stays in your browser, with optional sample data that is clearly labelled
 
-- Real-time, on-device pose detection (MediaPipe Tasks Vision / BlazePose) — 33 body landmarks
-- Joint-angle calculation and a reusable, config-driven exercise engine
-- State-machine repetition counter (prevents jitter/duplicate/partial-rep counting)
-- Transparent form scoring: Range of Motion 40% / Joint Alignment 30% / Movement Control 20% / Stability 10%
-- Real-time text feedback + optional debounced voice feedback (Web Speech API)
-- 6 starter exercises: Knee Extension, Leg Raise, Squat/Sit-to-Stand, Shoulder Raise, Arm Curl, Neck & Posture
-- Exercise library with body-area filtering, per-exercise instructions and camera positioning
-- Rule-based personalized plan generator
-- Patient dashboard with charts (form accuracy over time, reps per day), recent sessions, recommendations
-- JWT authentication (register/login/logout, protected routes), bcrypt password hashing
-- PostgreSQL schema for users, exercises, sessions, reps, form-score breakdown, progress, plans
-- **Demo mode**: the frontend runs fully standalone (with realistic sample data) if no backend/database is configured
-- Error handling for camera permission denial, no camera, no person detected, multiple people, model load failure
-- Responsive layout, including the live exercise screen
-
-## 3. Architecture
+## Architecture
 
 ```
-Camera → Video Frames → Pose Detection (on-device) → Body Landmarks →
-Joint Angle Calculation → Movement Analysis → Exercise State Machine →
-Form Evaluation → Rep Counter → Score Engine → Real-Time Feedback → Session Analytics
+Browser                                                       Server
+──────────────────────────────────────────────                ─────────────────────
+Webcam → MediaPipe (33 landmarks) → ExerciseEngine            Express API
+                                      │ stabilize landmarks     │ JWT auth, Zod validation
+                                      │ correct aspect ratio    │ rate limiting
+                                      │ measure angles          ▼
+                                      │ count reps            PostgreSQL
+                                      │ score and correct       users, sessions,
+                                      ▼                         reps, plans, exercises
+                        React screens ── reps and scores ──▶
 ```
 
-Pose detection and all exercise analysis run **in the browser** (client-side). Only workout **metrics** (reps, form scores, duration) are sent to the backend for storage — raw video is never uploaded.
+Only results (reps, scores, duration) are sent to the server.
 
-For the MVP, `exercise_sessions` and `rep_records` are the persistence source of truth. Dashboard progress is derived from those records at read time. The `form_scores` and `progress` tables remain reserved for a future detailed analytics/materialized-summary layer and are intentionally not written by the current application.
-
-```
-physio-ai/
-├── client/                # React + TypeScript + Vite + Tailwind
-│   └── src/
-│       ├── components/    # Navbar, Footer, SkeletonOverlay, cards, etc.
-│       ├── pages/         # Landing, Login, Register, Library, Detail, LiveExercise, Dashboard, Plan
-│       ├── hooks/         # useCamera, usePoseDetection, useSpeech
-│       ├── exercises/     # THE AI ENGINE: poseUtils, repCounter, formScore, exerciseEngine, library
-│       ├── services/      # api.ts (axios), auth.ts (with demo-mode fallback)
-│       ├── context/       # AuthContext
-│       └── types/         # pose.ts, exercise.ts
-├── server/                 # Node + Express + TypeScript
-│   └── src/
-│       ├── routes/, controllers/, middleware/, config/, utils/
-├── database/
-│   ├── schema.sql
-│   └── seed.sql
-├── .env.example
-└── package.json            # npm workspaces root
-```
-
-## 4. Tech stack
-
-- **Frontend:** React 18, TypeScript, Vite, Tailwind CSS, React Router, Recharts, Axios
-- **AI/Computer Vision:** `@mediapipe/tasks-vision` (PoseLandmarker, runs via WASM/WebGL in-browser)
-- **Backend:** Node.js, Express, TypeScript, Zod validation
-- **Database:** PostgreSQL (`pg` driver)
-- **Auth:** JWT (`jsonwebtoken`) + `bcryptjs` password hashing
-
-## 5. Installation
-
-Requires Node.js 18+ and npm 9+.
-
-```bash
-git clone <this project>
-cd physio-ai
-npm install            # installs root + client + server workspaces
-cp .env.example .env
-cp client/.env.example client/.env
-```
-
-## 6. Environment variables
-
-See `.env.example` at the project root for the full list (server port, `DATABASE_URL`, `JWT_SECRET`, etc.) and `client/.env.example` for the frontend (`VITE_API_URL`, `VITE_DEMO_MODE`).
-
-The optional `AI_API_KEY` variable is **not required** — all pose detection, joint-angle math, rep counting and form scoring run locally in the browser with no external API key. It's included only as a placeholder if you later want to wire in an optional hosted-LLM feature (e.g. turning session stats into a natural-language coaching summary); the app works fully without it.
-
-## 7. Database setup
-
-1. Create a PostgreSQL database and user matching your `DATABASE_URL`.
-2. Run the migration script, which applies `database/schema.sql` then `database/seed.sql`:
-
-```bash
-npm run db:migrate
-```
-
-## 8. Running the frontend
-
-```bash
-npm run dev:client
-```
-
-Runs at `http://localhost:5173`. If `client/.env` has no `VITE_API_URL` set, the app runs in **demo mode**: login/register work locally, and the dashboard shows realistic sample data — the full camera + AI exercise flow works regardless, since it's entirely client-side.
-
-## 9. Running the backend
-
-```bash
-npm run dev:server
-```
-
-Runs at `http://localhost:4000`. Requires `DATABASE_URL` to persist accounts/sessions; without it, the API still boots and returns `503` with a clear message on data-writing endpoints (auth stays demo-only on the frontend).
-
-## 10. AI / pose detection explanation
-
-`usePoseDetection` loads `PoseLandmarker` from `@mediapipe/tasks-vision` once (WASM + model download from Google's CDN), then `detect(video, timestampMs)` is called every animation frame. It returns up to 33 normalized `{x, y, z, visibility}` landmarks for the most visible person. `numPoses: 2` is used purely so the app can detect and warn about a second person in frame.
-
-## 11. Exercise engine explanation
-
-Each exercise is one `ExerciseDefinition` object (`client/src/exercises/library.ts`) describing: required landmarks, the angle(s) to track, start/end angle thresholds, minimum movement delta, form rules (each a pure function + message + weight), target reps/sets, and camera positioning guidance.
-
-`ExerciseEngine` (`exerciseEngine.ts`) is instantiated once per session and, per frame:
-1. Checks pose usability (`poseUtils.isPoseUsable`) using landmark visibility.
-2. Computes joint angles (`poseUtils.computeAngles`) and smooths the primary angle (EMA).
-3. Feeds the smoothed angle into `RepCounter`, a `idle → start → moving → end → start (+1 rep)` state machine with confirm-frame debouncing and a minimum-movement-delta guard, so partial or jittery motion never increments the count.
-4. On rep completion, `formScore.scoreRep` computes a weighted 0–100 score (Range of Motion 40 / Alignment 30 / Control 20 / Stability 10) from the angle samples collected during that rep plus any triggered `formRules`.
-5. Produces debounced text feedback (and optionally speech) — never more than roughly once every 3.5s outside of rep-completion moments.
-
-## 12. Adding a new exercise
-
-Add one object to the `EXERCISES` array in `client/src/exercises/library.ts`: landmarks, angle definition(s), start/end thresholds, form rules, camera positioning, and targets. No other engine code needs to change — this is the reusable architecture requested.
-
-## 13. Deployment instructions
-
-- **Frontend:** `npm run build --workspace client` → deploy `client/dist` to any static host (Vercel, Netlify, S3+CloudFront). Set `VITE_API_URL` at build time to point at your deployed API.
-- **Backend:** `npm run build --workspace server` → run `node server/dist/server.js` on any Node host (Render, Fly.io, Railway, EC2). Set all `.env` variables, especially a strong `JWT_SECRET` and a managed Postgres `DATABASE_URL`.
-- **Database:** any managed PostgreSQL (RDS, Supabase, Neon, Railway). Run `npm run db:migrate` once against it.
-- Configure CORS via `CLIENT_ORIGIN` to your deployed frontend origin.
-
-## 14. Troubleshooting
-
-| Issue | Fix |
+| Folder | Contents |
 |---|---|
-| "Camera permission is required" | Allow camera access in the browser's site settings and reload. |
-| "No person detected" | Move into frame per the exercise's camera positioning instructions; improve lighting. |
-| Pose model won't load | Check internet connectivity — the model + WASM runtime load from a CDN on first use. |
-| Backend 503 on register/login/dashboard | `DATABASE_URL` isn't set — either configure PostgreSQL or continue using the frontend in demo mode. |
-| CORS errors | Ensure `CLIENT_ORIGIN` in the server `.env` matches the frontend's actual origin. |
+| `client/src/exercises` | The engine: angles, rep counter, scoring, exercise library |
+| `client/src/pages`, `components`, `hooks` | The React app |
+| `client/src/services` | API calls, demo-mode storage, unsaved sessions |
+| `server/src` | Express routes, controllers and middleware |
+| `database` | `schema.sql` and `seed.sql`, both safe to re-run |
 
-## 15. Healthcare disclaimer
+**Stack:** React 18, TypeScript, Vite, Tailwind CSS, Recharts, MediaPipe Tasks Vision · Node.js, Express, Zod, PostgreSQL · Vitest, Testing Library, Supertest, GitHub Actions
 
-Physio AI provides exercise guidance, movement feedback, and progress tracking. It does not diagnose injuries, guarantee recovery outcomes, or replace a licensed physiotherapist. Always consult a qualified healthcare professional for diagnosis and a personalized treatment plan.
+### How a rep is judged
+
+1. **Angles.** MediaPipe divides x by the video width and y by its height. On a 16:9 video that bends every angle, so x is first multiplied by width / height.
+2. **Counting.** A state machine goes `start → moving → end → start`. A rep counts on the return to the start, and each change must hold for three frames, so half reps and jitter do not count.
+3. **Depth and range** are judged on the highest or lowest angle of the whole rep. **Posture** (a bent knee, a swinging arm, a shrug) is judged only while moving, and must last five frames.
+4. **Score:** range of motion 40%, joint alignment 30%, movement control 20%, stability 10%.
+
+If tracking is lost for more than a second, or you pause, the unfinished rep is dropped rather than guessed.
+
+### Adding an exercise
+
+Add one object to `client/src/exercises/library.ts`, the matching row to `database/seed.sql`, and a pose to `client/src/exercises/exercises.test.ts`. The tests fail if any of the three is missing.
+
+## Setup
+
+You need Node.js 22.12 or newer. PostgreSQL is only needed for the full version.
+
+### Demo mode, no database
+
+```bash
+npm install
+npm run dev:client      # http://localhost:5173
+```
+
+Any email and password will log you in.
+
+### Full version
+
+```bash
+npm install
+cp .env.example .env                  # set DATABASE_URL and JWT_SECRET
+cp client/.env.example client/.env    # set VITE_API_URL=http://localhost:4000/api
+npm run db:migrate
+npm run dev:server      # http://localhost:4000
+npm run dev:client      # in a second terminal
+```
+
+### Environment variables
+
+| Variable | Where | Purpose |
+|---|---|---|
+| `DATABASE_URL` | server | PostgreSQL connection string |
+| `JWT_SECRET` | server | Signs logins. In production it must be random and at least 32 characters, or the server refuses to start |
+| `CLIENT_ORIGIN` | server | Address of the client, for CORS. Separate several with commas |
+| `TRUST_PROXY_HOPS` | server | Number of proxies in front of the server. Default: 0 in development, 1 in production |
+| `PORT`, `JWT_EXPIRES_IN` | server | Default to `4000` and `7d` |
+| `AI_API_KEY`, `AI_MODEL`, `AI_TIMEOUT_MS` | server | Optional OpenAI key, model (default `gpt-6-luna`) and timeout |
+| `VITE_API_URL` | client, at build time | API address ending in `/api`. Without it the client runs in demo mode |
+| `VITE_DEMO_MODE` | client, at build time | `true` forces demo mode |
+
+## Tests
+
+```bash
+npm run lint
+npm run typecheck
+npm run build
+npm run test --workspace client
+
+# The API tests need their own PostgreSQL database. It is WIPED on every run,
+# so its name must contain "test".
+TEST_DATABASE_URL=postgres://user:password@localhost:5432/physio_ai_test npm run test --workspace server
+```
+
+In PowerShell, set the variable first: `$env:TEST_DATABASE_URL = "postgres://..."`.
+
+- **Engine tests** build landmarks from known joint angles and play perfect, short, partial, jittery and interrupted reps of every exercise.
+- **Screen tests** run the live session with a fake camera: canvas size, paused time, saving, retrying and sets.
+- **API tests** cover accounts, sessions, plans, progress, the assistant, and one user being unable to reach another's data.
+
+GitHub Actions runs lint, type-check, tests and build on every push, with a real PostgreSQL service.
+
+## API
+
+All routes start with `/api`. Everything except health, register, login and exercises needs an `Authorization: Bearer <token>` header.
+
+| Method | Route | Purpose |
+|---|---|---|
+| GET | `/health` | Status, and the client address the server sees |
+| POST | `/auth/register`, `/auth/login` | Returns a token and the user |
+| GET | `/auth/me` | The current user |
+| GET | `/exercises`, `/exercises/:id` | The catalogue, read-only |
+| POST | `/sessions` | Save a session. Sending the same `id` again is safe |
+| GET | `/sessions?limit=&offset=` | History, newest first |
+| GET | `/sessions/:id` | One session with every rep |
+| GET | `/progress?tz=Asia/Kolkata` | Dashboard numbers, grouped by day in that timezone |
+| GET, POST | `/plans` | List or create plans |
+| GET, PUT, DELETE | `/plans/:id` | Open, rename or delete a plan |
+| POST | `/chat` | Ask the assistant |
+
+## Deployment
+
+### 1. API and database (Render)
+
+`render.yaml` describes both.
+
+1. In Render, choose **New → Blueprint** and select this repository.
+2. When asked, enter `CLIENT_ORIGIN`. If you do not have the Netlify address yet, enter `http://localhost:5173` and change it in step 3. Leave `AI_API_KEY` empty if you do not want an AI model.
+3. After the deploy, open `https://<your-api>/api/health`. `databaseConfigured` should be `true`.
+4. Compare `clientIp` on that page with your real address (search the web for "what is my IP"). If they differ, change `TRUST_PROXY_HOPS` until they match. Otherwise the rate limiter treats all visitors as one person.
+
+On any other Node host:
+
+- Build: `npm ci --include=dev && npm run build:server`
+- Start: `npm run db:migrate:prod && npm start`
+- Variables: `NODE_ENV=production`, `DATABASE_URL`, `JWT_SECRET`, `CLIENT_ORIGIN`, `TRUST_PROXY_HOPS`. Some database providers need `?sslmode=require` at the end of `DATABASE_URL`.
+
+### 2. Client (Netlify)
+
+1. Choose **Add new project → Import an existing project** and select this repository. `netlify.toml` sets the build command, the folder and the single-page-app redirect.
+2. Add the environment variable `VITE_API_URL` = `https://<your-api>/api`, then deploy. Without it you publish the demo version.
+
+### 3. Connect them
+
+Set `CLIENT_ORIGIN` on the API to the Netlify address, without a slash at the end, and redeploy the API.
+
+On Render's free plan the API sleeps after 15 minutes without traffic and needs about a minute to wake up, and a free database expires after 30 days.
+
+## Limitations
+
+- The camera sees two dimensions. Angles are only right when you move side-on to it (front-on for the neck exercise), as the instructions ask.
+- The thresholds are engineering choices, tested with synthetic poses. There is no measured accuracy on real people.
+- Six exercises, in four body areas. None are "Advanced".
+- One person at a time. Loose clothing, poor light or hidden joints reduce tracking.
+- The pose model and its runtime load from public CDNs, so the first session needs internet access.
+- There is no password reset or email verification. The login token is kept in `localStorage`, which a cross-site-scripting bug could expose.
+- Rate limits are kept in memory, so they only work with a single server instance.
+- The warning-sign check in the assistant matches English phrases. It cannot recognise every description.
