@@ -1,141 +1,110 @@
 import { Response } from 'express'
 import { z } from 'zod'
+import { getPool } from '../config/db'
 import type { AuthedRequest } from '../middleware/auth'
-import { pool, isDbConfigured } from '../config/db'
+
+const name = z.string().trim().min(1).max(100)
+const description = z.string().trim().max(500)
+const exerciseIds = z.array(z.string().max(100)).min(1).max(20)
 
 const planSchema = z.object({
-  bodyArea: z.string().min(1),
-  difficulty: z.string().min(1),
-  durationMinutes: z.number().int().positive(),
-  goal: z.string().min(1),
-  exerciseIds: z.array(z.string()).optional(),
-  name: z.string().min(1).optional(),
-  description: z.string().optional(),
+  bodyArea: z.string().min(1).max(50),
+  difficulty: z.string().min(1).max(50),
+  durationMinutes: z.number().int().positive().max(240),
+  goal: z.string().min(1).max(100),
+  exerciseIds: exerciseIds.optional(),
+  name: name.optional(),
+  description: description.optional(),
 })
 
 const updatePlanSchema = z.object({
-  name: z.string().min(1).optional(),
-  description: z.string().optional(),
-  exerciseIds: z.array(z.string()).optional(),
+  name: name.optional(),
+  description: description.optional(),
+  exerciseIds: exerciseIds.optional(),
 })
+
+const PLAN_COLUMNS = `
+  id, name, description, body_area AS "bodyArea", difficulty, duration_minutes AS "durationMinutes",
+  goal, exercise_ids AS "exerciseIds", created_at AS "createdAt", updated_at AS "updatedAt"`
+
+async function allExercisesExist(ids: string[]): Promise<boolean> {
+  const { rows } = await getPool().query('SELECT COUNT(*)::int AS found FROM exercises WHERE id = ANY($1)', [ids])
+  return rows[0].found === new Set(ids).size
+}
 
 export async function createPlan(req: AuthedRequest, res: Response) {
   const parsed = planSchema.safeParse(req.body)
   if (!parsed.success) return res.status(400).json({ error: 'Invalid plan request.' })
-  if (!isDbConfigured() || !pool) {
-    return res.status(503).json({ error: 'Database not configured — the frontend can still generate a plan from its local catalog.' })
+  const plan = parsed.data
+  const db = getPool()
+
+  let selected = plan.exerciseIds
+  if (!selected) {
+    const { rows } = await db.query(
+      'SELECT id FROM exercises WHERE body_area = $1 AND difficulty = $2 ORDER BY name LIMIT 3',
+      [plan.bodyArea, plan.difficulty],
+    )
+    selected = rows.map((row) => row.id as string)
+  }
+  if (selected.length === 0 || !(await allExercisesExist(selected))) {
+    return res.status(400).json({ error: 'The catalogue has no matching exercises for this plan.' })
   }
 
-  const { bodyArea, difficulty, durationMinutes, goal, exerciseIds, name, description } = parsed.data
-  const planName = name || `${difficulty} ${bodyArea} plan`
-  const planDescription = description || `A ${durationMinutes}-minute plan for ${goal.toLowerCase()} focused on ${bodyArea.toLowerCase()}.`
-
-  const result = await pool.query(
-    `SELECT id FROM exercises WHERE body_area = $1 AND difficulty = $2 ORDER BY name LIMIT 3`,
-    [bodyArea, difficulty],
-  )
-  const selectedExerciseIds = exerciseIds?.length ? exerciseIds : result.rows.map((row) => row.id)
-
-  const insertResult = await pool.query(
+  const { rows: [created] } = await db.query(
     `INSERT INTO personalized_plans (user_id, name, description, body_area, difficulty, duration_minutes, goal, exercise_ids)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-     RETURNING id, created_at AS createdAt, updated_at AS updatedAt`,
-    [req.userId, planName, planDescription, bodyArea, difficulty, durationMinutes, goal, selectedExerciseIds],
+     RETURNING ${PLAN_COLUMNS}`,
+    [
+      req.userId,
+      plan.name ?? `${plan.difficulty} ${plan.bodyArea} plan`,
+      plan.description ?? `A plan of up to ${plan.durationMinutes} minutes for ${plan.goal.toLowerCase()}, focused on the ${plan.bodyArea.toLowerCase()}.`,
+      plan.bodyArea, plan.difficulty, plan.durationMinutes, plan.goal, selected,
+    ],
   )
-
-  res.status(201).json({
-    plan: {
-      id: insertResult.rows[0].id,
-      name: planName,
-      description: planDescription,
-      bodyArea,
-      difficulty,
-      durationMinutes,
-      goal,
-      exerciseIds: selectedExerciseIds,
-      createdAt: insertResult.rows[0].createdAt,
-      updatedAt: insertResult.rows[0].updatedAt,
-    },
-    disclaimer: 'This plan is exercise guidance, not a medical diagnosis.',
-  })
+  res.status(201).json({ plan: created })
 }
 
 export async function listPlans(req: AuthedRequest, res: Response) {
-  if (!isDbConfigured() || !pool) {
-    return res.status(503).json({ error: 'Database not configured.' })
-  }
-
-  const result = await pool.query(
-    `SELECT id, name, description, body_area AS "bodyArea", difficulty, duration_minutes AS "durationMinutes",
-            goal, exercise_ids AS "exerciseIds", created_at AS "createdAt", updated_at AS "updatedAt"
-     FROM personalized_plans WHERE user_id = $1 ORDER BY created_at DESC LIMIT 20`,
+  const { rows } = await getPool().query(
+    `SELECT ${PLAN_COLUMNS} FROM personalized_plans WHERE user_id = $1 ORDER BY created_at DESC LIMIT 100`,
     [req.userId],
   )
-  res.json(result.rows)
+  res.json(rows)
 }
 
 export async function getPlan(req: AuthedRequest, res: Response) {
-  if (!isDbConfigured() || !pool) {
-    return res.status(503).json({ error: 'Database not configured.' })
-  }
-  const { id } = req.params
-  const result = await pool.query(
-    `SELECT id, name, description, body_area AS "bodyArea", difficulty, duration_minutes AS "durationMinutes",
-            goal, exercise_ids AS "exerciseIds", created_at AS "createdAt", updated_at AS "updatedAt"
-     FROM personalized_plans WHERE id = $1 AND user_id = $2`,
-    [id, req.userId],
+  const { rows: [plan] } = await getPool().query(
+    `SELECT ${PLAN_COLUMNS} FROM personalized_plans WHERE id = $1 AND user_id = $2`,
+    [req.params.id, req.userId],
   )
-  if (result.rows.length === 0) {
-    return res.status(404).json({ error: 'Plan not found.' })
-  }
-  res.json({ plan: result.rows[0] })
+  if (!plan) return res.status(404).json({ error: 'Plan not found.' })
+  res.json({ plan })
 }
 
 export async function updatePlan(req: AuthedRequest, res: Response) {
   const parsed = updatePlanSchema.safeParse(req.body)
   if (!parsed.success) return res.status(400).json({ error: 'Invalid plan update payload.' })
-  if (!isDbConfigured() || !pool) {
-    return res.status(503).json({ error: 'Database not configured.' })
-  }
-  const { id } = req.params
-  const fields = parsed.data
-  if (Object.keys(fields).length === 0) return res.status(400).json({ error: 'No update fields provided.' })
-
-  const updates = []
-  const values: unknown[] = [id, req.userId]
-  let index = 3
-
-  if (fields.name) {
-    updates.push(`name = $${index}`)
-    values.push(fields.name)
-    index += 1
-  }
-  if (fields.description) {
-    updates.push(`description = $${index}`)
-    values.push(fields.description)
-    index += 1
-  }
-  if (fields.exerciseIds) {
-    updates.push(`exercise_ids = $${index}`)
-    values.push(fields.exerciseIds)
-    index += 1
+  const changes = parsed.data
+  if (Object.keys(changes).length === 0) return res.status(400).json({ error: 'No update fields provided.' })
+  if (changes.exerciseIds && !(await allExercisesExist(changes.exerciseIds))) {
+    return res.status(400).json({ error: 'Unknown exercise.' })
   }
 
-  if (updates.length > 0) {
-    await pool.query(
-      `UPDATE personalized_plans SET ${updates.join(', ')}, updated_at = now() WHERE id = $1 AND user_id = $2`,
-      values,
-    )
-  }
-
-  res.json({ ok: true })
+  // COALESCE keeps the stored value for every field that was not sent.
+  const { rows: [plan] } = await getPool().query(
+    `UPDATE personalized_plans
+     SET name = COALESCE($3, name), description = COALESCE($4, description),
+         exercise_ids = COALESCE($5, exercise_ids), updated_at = now()
+     WHERE id = $1 AND user_id = $2
+     RETURNING ${PLAN_COLUMNS}`,
+    [req.params.id, req.userId, changes.name ?? null, changes.description ?? null, changes.exerciseIds ?? null],
+  )
+  if (!plan) return res.status(404).json({ error: 'Plan not found.' })
+  res.json({ plan })
 }
 
 export async function deletePlan(req: AuthedRequest, res: Response) {
-  if (!isDbConfigured() || !pool) {
-    return res.status(503).json({ error: 'Database not configured.' })
-  }
-  const { id } = req.params
-  await pool.query('DELETE FROM personalized_plans WHERE id = $1 AND user_id = $2', [id, req.userId])
+  const { rowCount } = await getPool().query('DELETE FROM personalized_plans WHERE id = $1 AND user_id = $2', [req.params.id, req.userId])
+  if (!rowCount) return res.status(404).json({ error: 'Plan not found.' })
   res.json({ ok: true })
 }

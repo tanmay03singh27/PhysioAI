@@ -11,14 +11,18 @@ interface Bucket {
   resetAt: number
 }
 
-// This lightweight limiter protects the single-process hackathon server. A
-// shared store should replace it before deploying multiple API instances.
+// Counts live in this process's memory. Running several API instances would need
+// a shared store such as Redis.
 export function rateLimit({ windowMs, max, message }: RateLimitOptions): RequestHandler {
   const buckets = new Map<string, Bucket>()
 
   return (req, res, next) => {
     const key = req.ip || req.socket.remoteAddress || 'unknown'
     const now = Date.now()
+    // Forget expired clients, so the map cannot grow forever.
+    if (buckets.size > 1000) {
+      for (const [ip, bucket] of buckets) if (bucket.resetAt <= now) buckets.delete(ip)
+    }
     const current = buckets.get(key)
     const bucket = !current || current.resetAt <= now
       ? { count: 0, resetAt: now + windowMs }

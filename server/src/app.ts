@@ -15,12 +15,16 @@ import { isDbConfigured } from './config/db'
 export function createApp() {
   const app = express()
 
+  // Makes req.ip the real client address, which the rate limiter relies on.
+  app.set('trust proxy', env.trustProxyHops)
+
   app.use(helmet())
-  app.use(cors({ origin: env.clientOrigin, credentials: true }))
+  app.use(cors({ origin: env.clientOrigins, credentials: true }))
   app.use(express.json({ limit: '1mb' }))
 
-  app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', databaseConfigured: isDbConfigured(), aiEnabled: Boolean(env.aiApiKey) })
+  app.get('/api/health', (req, res) => {
+    // clientIp shows callers their own address, to check TRUST_PROXY_HOPS after deploying.
+    res.json({ status: 'ok', databaseConfigured: isDbConfigured(), aiEnabled: Boolean(env.aiApiKey), clientIp: req.ip })
   })
 
   app.use('/api/auth', authRoutes)

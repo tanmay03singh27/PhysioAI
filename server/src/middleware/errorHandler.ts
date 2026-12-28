@@ -12,8 +12,8 @@ export function notFoundHandler(req: Request, res: Response) {
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function errorHandler(err: any, req: Request, res: Response, next: NextFunction) {
-  console.error('[error]', err)
   const status = err.status || 500
+  if (status >= 500) console.error('[error]', err)
   const message = status === 500 ? 'Something went wrong on our end. Please try again shortly.' : err.message
   res.status(status).json({ error: message })
 }

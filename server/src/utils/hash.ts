@@ -1,9 +1,8 @@
 import bcrypt from 'bcryptjs'
-
-const SALT_ROUNDS = 12
+import { env } from '../config/env'
 
 export async function hashPassword(plain: string): Promise<string> {
-  return bcrypt.hash(plain, SALT_ROUNDS)
+  return bcrypt.hash(plain, env.bcryptRounds)
 }
 
 export async function verifyPassword(plain: string, hash: string): Promise<boolean> {
