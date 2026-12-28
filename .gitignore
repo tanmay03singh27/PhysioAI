@@ -1,9 +1,9 @@
 node_modules/
 dist/
+*.tsbuildinfo
 .env
-.env.local
-client/.env
-client/dist/
-server/dist/
+.env.*
+!.env.example
 *.log
 .DS_Store
+.netlify/
