@@ -1,343 +1,362 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { useParams, Navigate, useNavigate } from 'react-router-dom'
-import { getExerciseById } from '../exercises'
-import { ExerciseEngine } from '../exercises'
-import { useCamera } from '../hooks/useCamera'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useParams } from 'react-router-dom'
+import { ExerciseEngine, type EngineFrameResult } from '../exercises/exerciseEngine'
+import { getExerciseById } from '../exercises/library'
+import { exerciseForSide } from '../exercises/poseUtils'
+import { useAuth } from '../context/authContextValue'
+import { useCamera, type CameraError } from '../hooks/useCamera'
+import { useElementSize } from '../hooks/useElementSize'
 import { usePoseDetection } from '../hooks/usePoseDetection'
+import { useSessionSave } from '../hooks/useSessionSave'
 import { useSpeech } from '../hooks/useSpeech'
 import SkeletonOverlay from '../components/SkeletonOverlay'
 import FeedbackToast from '../components/FeedbackToast'
-import { saveSession } from '../services/auth'
-import type { PoseLandmarks } from '../types/pose'
+import SessionSummary from '../components/SessionSummary'
+import SideChoice from '../components/SideChoice'
+import { toSavedReps, type SaveSessionPayload } from '../services/sessions'
 import { POSE_LANDMARKS } from '../types/pose'
-import type { RepEvent, SessionFeedback } from '../types/exercise'
-import type { ExerciseAnalysisFrame } from '../types/exerciseAnalysis'
+import type { BodySide, ExerciseDefinition, MovementPhase, RepEvent, SessionFeedback } from '../types/exercise'
+import { formatDuration, SessionClock } from '../utils/sessionClock'
+import NotFound from './NotFound'
 
-type SessionState = 'setup' | 'running' | 'paused' | 'finished'
+type SessionState = 'setup' | 'running' | 'paused' | 'resting' | 'finished'
+
+const FEEDBACK_VISIBLE_MS = 4000
+
+const CAMERA_ERRORS: Record<NonNullable<CameraError>, string> = {
+  'permission-denied': 'Camera permission is required to start the exercise. Please allow camera access and try again.',
+  'not-found': 'No camera was found on this device.',
+  unavailable: 'Your camera is currently unavailable. Close other apps using it and try again.',
+}
+
+const PHASE_LABELS: Record<MovementPhase, string> = {
+  idle: 'Move to the start position',
+  start: 'Ready',
+  moving: 'Keep going',
+  end: 'Return to the start',
+  rest: 'Rest',
+}
+
+const averageScore = (reps: readonly RepEvent[]) =>
+  reps.length ? Math.round(reps.reduce((sum, rep) => sum + rep.formScore, 0) / reps.length) : null
 
 export default function LiveExercise() {
   const { id } = useParams()
-  const navigate = useNavigate()
   const exercise = id ? getExerciseById(id) : undefined
+  return exercise ? <LiveSession key={exercise.id} exercise={exercise} /> : <NotFound />
+}
 
+function LiveSession({ exercise }: { exercise: ExerciseDefinition }) {
+  const { user } = useAuth()
   const { videoRef, attachVideo, ready: cameraReady, error: cameraError, start: startCamera, stop: stopCamera } = useCamera()
   const { detect, modelReady, loadError, multiplePeople } = usePoseDetection()
   const { enabled: voiceEnabled, setEnabled: setVoiceEnabled, speak } = useSpeech()
+  const { ref: containerRef, size: containerSize } = useElementSize<HTMLDivElement>()
+  const { status: saveStatus, error: saveError, save } = useSessionSave(user?.id ?? 'anonymous')
+
+  const [side, setSide] = useState<BodySide>('left')
+  const [state, setState] = useState<SessionState>('setup')
+  const [frame, setFrame] = useState<EngineFrameResult | null>(null)
+  const [feedback, setFeedback] = useState<SessionFeedback | null>(null)
+  const [reps, setReps] = useState<RepEvent[]>([])
+  const [setNumber, setSetNumber] = useState(1)
+  const [elapsed, setElapsed] = useState(0)
+  const [restLeft, setRestLeft] = useState(0)
+  const [videoSize, setVideoSize] = useState({ width: 1280, height: 720 })
+  const [completed, setCompleted] = useState<SaveSessionPayload | null>(null)
 
   const engineRef = useRef<ExerciseEngine | null>(null)
-  const rafRef = useRef<number | null>(null)
-  const startTimeRef = useRef<number>(0)
+  const clockRef = useRef(new SessionClock())
+  const trackedAngles = useMemo(() => exerciseForSide(exercise, side).angles, [exercise, side])
 
-  const [state, setState] = useState<SessionState>('setup')
-  const [reps, setReps] = useState(0)
-  const [phase, setPhase] = useState('idle')
-  const [feedback, setFeedback] = useState<SessionFeedback | null>(null)
-  const [repHistory, setRepHistory] = useState<RepEvent[]>([])
-  const [elapsed, setElapsed] = useState(0)
-  const elapsedRef = useRef(0)
-  const [poseUsable, setPoseUsable] = useState(false)
-  const [containerSize, setContainerSize] = useState({ width: 640, height: 480 })
-  const [landmarks, setLandmarks] = useState<PoseLandmarks | null>(null)
-  const [savingSession, setSavingSession] = useState(false)
-  const [saveError, setSaveError] = useState<string | null>(null)
-  const [tracking, setTracking] = useState<'stable' | 'adjust' | 'lost'>('lost')
-  const [trackingMessage, setTrackingMessage] = useState('Waiting for camera tracking')
-  const [confidence, setConfidence] = useState(0)
-  const [angles, setAngles] = useState<Record<string, number>>({})
-  const [inferenceMs, setInferenceMs] = useState(0)
-  const [analysisFrame, setAnalysisFrame] = useState<ExerciseAnalysisFrame | null>(null)
-  const containerRef = useRef<HTMLDivElement | null>(null)
-  const finishingRef = useRef(false)
-
-  useEffect(() => {
-    if (exercise) engineRef.current = new ExerciseEngine(exercise)
-  }, [exercise])
-
-  useEffect(() => {
-    const resize = () => {
-      if (containerRef.current) {
-        const rect = containerRef.current.getBoundingClientRect()
-        setContainerSize({ width: rect.width, height: rect.height })
-      }
-    }
-    resize()
-    window.addEventListener('resize', resize)
-    return () => window.removeEventListener('resize', resize)
-  }, [])
-
-  const currentFormScore = repHistory.length
-    ? Math.round(repHistory.reduce((s, r) => s + r.formScore, 0) / repHistory.length)
-    : 100
-
-  const loop = useCallback(() => {
-    const video = videoRef.current
-    const engine = engineRef.current
-    if (!video || !engine) return
-    const now = performance.now()
-    const lm = detect(video, now)
-    const result = engine.processFrame(lm, now)
-    setLandmarks(result.stabilizedLandmarks)
-    setPoseUsable(result.poseUsable)
-    setTracking(result.tracking)
-    setTrackingMessage(result.trackingMessage)
-    setConfidence(result.confidence)
-    setAngles(result.angles)
-    setInferenceMs(result.inferenceMs)
-    setAnalysisFrame(result.analysis)
-    setPhase(result.phase)
-    setReps(result.reps)
-    if (result.repJustCompleted) {
-      setRepHistory((prev) => [...prev, result.repJustCompleted as RepEvent])
-    }
-    if (result.feedback) {
-      setFeedback(result.feedback)
-      speak(result.feedback.message)
-    }
-    const elapsedSeconds = Math.floor((now - startTimeRef.current) / 1000)
-    elapsedRef.current = elapsedSeconds
-    setElapsed(elapsedSeconds)
-
-    if (exercise && result.reps >= exercise.targetReps) {
-      finishSession()
-      return
-    }
-
-    rafRef.current = requestAnimationFrame(loop)
-  }, [detect, exercise, speak])
-
-  const startSession = async () => {
-    const started = await startCamera()
-    if (!started) return
-    startTimeRef.current = performance.now()
+  const begin = async () => {
+    if (!(await startCamera())) return
+    engineRef.current = new ExerciseEngine(exercise, side)
+    clockRef.current.start(performance.now())
     setState('running')
   }
 
+  const finish = useCallback(() => {
+    const engine = engineRef.current
+    if (!engine) return
+    engineRef.current = null // makes a second call a no-op
+
+    const now = performance.now()
+    clockRef.current.pause(now)
+    const durationSeconds = Math.floor(clockRef.current.elapsedMs(now) / 1000)
+    setElapsed(durationSeconds)
+    stopCamera()
+    setState('finished')
+
+    // Read the reps from the engine, not from React state, which may be one frame behind.
+    if (engine.allReps.length === 0) return
+    const session: SaveSessionPayload = {
+      id: crypto.randomUUID(),
+      exerciseId: exercise.id,
+      side: exercise.sideChoice === 'none' ? null : side,
+      targetReps: exercise.targetReps,
+      targetSets: exercise.targetSets,
+      reps: toSavedReps(engine.allReps),
+      durationSeconds,
+      completedAt: new Date().toISOString(),
+    }
+    setCompleted(session)
+    void save(session)
+  }, [exercise, save, side, stopCamera])
+
+  const startNextSet = useCallback(() => {
+    const engine = engineRef.current
+    if (!engine) return
+    engine.startNextSet()
+    setSetNumber(engine.currentSet)
+    setFrame(null)
+    setFeedback(null)
+    setState('running')
+    speak(`Set ${engine.currentSet}`)
+  }, [speak])
+
+  // The tracking loop: one pass per new video frame while the session is running.
   useEffect(() => {
-    if (state === 'running' && cameraReady && modelReady) {
-      rafRef.current = requestAnimationFrame(loop)
+    if (state !== 'running' || !cameraReady || !modelReady) return
+    let frameId = 0
+    let lastVideoTime = -1
+
+    const tick = () => {
+      frameId = requestAnimationFrame(tick)
+      const video = videoRef.current
+      const engine = engineRef.current
+      if (!video || !engine) return
+
+      const now = performance.now()
+      setElapsed(Math.floor(clockRef.current.elapsedMs(now) / 1000))
+      // Screens refresh faster than cameras. Analysing the same picture twice
+      // would make the user look frozen every other frame.
+      if (!video.videoWidth || video.currentTime === lastVideoTime) return
+      lastVideoTime = video.currentTime
+
+      const result = engine.processFrame(detect(video, now), now, video.videoWidth / video.videoHeight)
+      setFrame(result)
+      if (result.repJustCompleted) setReps([...engine.allReps])
+      if (result.feedback) {
+        setFeedback(result.feedback)
+        speak(result.feedback.message)
+      }
+      if (result.reps >= exercise.targetReps) {
+        cancelAnimationFrame(frameId)
+        if (engine.currentSet < exercise.targetSets) {
+          setRestLeft(exercise.restSeconds)
+          setState('resting')
+          speak(`Set ${engine.currentSet} complete. Rest.`)
+        } else {
+          finish()
+        }
+      }
     }
-    return () => {
-      if (rafRef.current) cancelAnimationFrame(rafRef.current)
-    }
-  }, [state, cameraReady, modelReady, loop])
+
+    frameId = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frameId)
+  }, [state, cameraReady, modelReady, videoRef, detect, exercise, finish, speak])
+
+  // Rest between sets, then carry on automatically.
+  useEffect(() => {
+    if (state !== 'resting') return
+    const endsAt = performance.now() + exercise.restSeconds * 1000
+    const timer = setInterval(() => {
+      const now = performance.now()
+      setElapsed(Math.floor(clockRef.current.elapsedMs(now) / 1000))
+      if (now < endsAt) {
+        setRestLeft(Math.ceil((endsAt - now) / 1000))
+      } else {
+        // Stop here, not in the cleanup: a second tick before React re-renders would skip a set.
+        clearInterval(timer)
+        startNextSet()
+      }
+    }, 250)
+    return () => clearInterval(timer)
+  }, [state, exercise, startNextSet])
 
   const togglePause = () => {
-    setState((s) => {
-      if (s === 'running') {
-        if (rafRef.current) cancelAnimationFrame(rafRef.current)
-        return 'paused'
-      }
-      return 'running'
-    })
-  }
-
-  const angleLabels = exercise?.angles.flatMap((definition) => {
-    const landmark = landmarks?.[POSE_LANDMARKS[definition.points[1]]]
-    const value = angles[definition.id]
-    return landmark && value !== undefined
-      ? [{ x: landmark.x, y: landmark.y, label: `${definition.label}: ${Math.round(value)}°` }]
-      : []
-  }) ?? []
-
-  const finishSession = async () => {
-    if (finishingRef.current) return
-    finishingRef.current = true
-    if (rafRef.current) cancelAnimationFrame(rafRef.current)
-    setState('finished')
-    stopCamera()
-    if (exercise) {
-      // The engine is the authoritative source of completed reps. Reading it
-      // here avoids losing the most recent rep to React's asynchronous state
-      // update when End is pressed immediately after a completion.
-      const completedReps = engineRef.current?.allReps ?? repHistory
-      const averageFormScore = completedReps.length
-        ? Math.round(completedReps.reduce((sum, rep) => sum + rep.formScore, 0) / completedReps.length)
-        : 0
-      const bestFormScore = completedReps.length
-        ? Math.max(...completedReps.map((rep) => rep.formScore))
-        : 0
-      setSavingSession(true)
-      setSaveError(null)
-      try {
-        await saveSession({
-          exerciseId: exercise.id,
-          exerciseName: exercise.name,
-          reps: completedReps,
-          targetReps: exercise.targetReps,
-          averageFormScore,
-          bestFormScore,
-          durationSeconds: elapsedRef.current,
-          completedAt: new Date().toISOString(),
-        })
-        // Dashboard instances already mounted elsewhere can refresh without
-        // relying on stale in-memory state; route navigation also fetches anew.
-        window.dispatchEvent(new Event('physio-session-saved'))
-      } catch (error) {
-        console.error('Failed to save session', error)
-        setSaveError('Your session could not be saved. Please check your connection and try again.')
-      } finally {
-        setSavingSession(false)
-        finishingRef.current = false
-      }
+    const now = performance.now()
+    if (state === 'running') {
+      clockRef.current.pause(now)
+      engineRef.current?.interrupt()
+      setState('paused')
+    } else {
+      clockRef.current.resume(now)
+      setState('running')
     }
   }
 
-  if (!exercise) return <Navigate to="/exercises" replace />
+  if (state === 'setup') {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-12 text-center sm:px-6">
+        <h1 className="text-2xl font-extrabold text-ink-900">{exercise.name}</h1>
+        <p className="mt-2 text-ink-500">{exercise.cameraPositioning}</p>
+        <SideChoice exercise={exercise} value={side} onChange={setSide} />
+        {(loadError || cameraError) && (
+          <p role="alert" className="mt-4 text-sm text-red-600">{loadError ?? CAMERA_ERRORS[cameraError!]}</p>
+        )}
+        <button type="button" onClick={begin} disabled={!modelReady} className="btn-primary mt-6 px-6 py-3 text-base">
+          {modelReady ? 'Turn on camera & begin' : loadError ? 'Pose model unavailable' : 'Loading AI model…'}
+        </button>
+        {!modelReady && !loadError && <p className="mt-3 text-sm text-ink-500">The first download can take a minute on a slow connection.</p>}
+        <p className="mt-4 text-xs text-ink-500">Stop immediately if you feel pain. Video stays on this device.</p>
+      </div>
+    )
+  }
+
+  if (state === 'finished') {
+    return (
+      <div className="px-4 py-12 sm:px-6">
+        <SessionSummary
+          reps={completed?.reps.length ?? 0}
+          sets={setNumber}
+          averageFormScore={averageScore(reps)}
+          durationSeconds={elapsed}
+          status={saveStatus}
+          error={saveError}
+          onRetry={() => completed && void save(completed)}
+        />
+      </div>
+    )
+  }
+
+  const aspectRatio = videoSize.width / videoSize.height
+  const tracking = frame?.tracking ?? 'lost'
+  const showFeedback = feedback && performance.now() - feedback.timestampMs < FEEDBACK_VISIBLE_MS
+  const repsThisSet = state === 'resting' ? exercise.targetReps : frame?.reps ?? 0
+  const angleLabels = trackedAngles.flatMap((definition) => {
+    const value = frame?.angles[definition.id]
+    const joint = definition.kind === 'joint' ? frame?.stabilizedLandmarks?.[POSE_LANDMARKS[definition.points[1]]] : undefined
+    return joint && value !== undefined ? [{ x: joint.x, y: joint.y, label: `${Math.round(value)}°` }] : []
+  })
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
-      {state === 'setup' && (
-        <div className="mx-auto max-w-xl text-center">
-          <h1 className="text-2xl font-extrabold text-ink-900">{exercise.name}</h1>
-          <p className="mt-2 text-ink-500">{exercise.cameraPositioning}</p>
-          {loadError && <p className="mt-4 text-sm text-red-600">{loadError}</p>}
-          {cameraError === 'permission-denied' && (
-            <p className="mt-4 text-sm text-red-600">Camera permission is required to start the exercise. Please allow camera access and try again.</p>
+    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8">
+      <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
+        <div
+          ref={containerRef}
+          // Follows the camera's own shape, so portrait phone video is not cropped, and fits the screen height.
+          style={{ aspectRatio, width: `min(100%, calc(70vh * ${aspectRatio}))` }}
+          className="relative mx-auto self-start overflow-hidden rounded-xl2 bg-ink-900"
+        >
+          <video
+            ref={attachVideo}
+            onLoadedMetadata={(event) => {
+              const { videoWidth, videoHeight } = event.currentTarget
+              if (videoWidth && videoHeight) setVideoSize({ width: videoWidth, height: videoHeight })
+            }}
+            className="h-full w-full -scale-x-100 object-cover"
+            autoPlay
+            playsInline
+            muted
+          />
+          <SkeletonOverlay
+            width={containerSize.width}
+            height={containerSize.height}
+            landmarks={frame?.stabilizedLandmarks ?? null}
+            goodForm={Boolean(frame?.poseUsable) && frame?.analyses.length === 0}
+            sourceWidth={videoSize.width}
+            sourceHeight={videoSize.height}
+            angleLabels={angleLabels}
+          />
+          {state === 'running' && (
+            <div role="status" className="absolute inset-x-2 top-2 flex flex-col items-center gap-2 text-center text-sm text-white">
+              {frame && !frame.poseUsable && (
+                <span className={`rounded-full px-4 py-2 ${tracking === 'lost' ? 'bg-red-700/90' : 'bg-amber-700/90'}`}>{frame.trackingMessage}</span>
+              )}
+              {multiplePeople && (
+                <span className="rounded-full bg-amber-700/90 px-4 py-2">Multiple people detected — please exercise alone in view of the camera.</span>
+              )}
+            </div>
           )}
-          {cameraError === 'not-found' && (
-            <p className="mt-4 text-sm text-red-600">No camera was found on this device.</p>
+          {state === 'resting' && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-ink-900/80 p-4 text-center text-white">
+              <p className="text-lg font-semibold">Set {setNumber} of {exercise.targetSets} complete. Rest.</p>
+              <p role="timer" className="text-6xl font-extrabold">{restLeft}</p>
+              <button type="button" onClick={startNextSet} className="btn-primary">Start set {setNumber + 1} now</button>
+            </div>
           )}
-          {cameraError === 'unavailable' && (
-            <p className="mt-4 text-sm text-red-600">Your camera is currently unavailable. Close other apps using it and try again.</p>
+          {state === 'paused' && (
+            <div className="absolute inset-0 flex items-center justify-center bg-ink-900/70 text-2xl font-bold text-white">Paused</div>
           )}
-          <button onClick={startSession} disabled={!modelReady} className="btn-primary mt-6 px-6 py-3 text-base">
-            {modelReady ? 'Turn on camera & begin' : 'Loading AI model…'}
-          </button>
-        </div>
-      )}
-
-      {(state === 'running' || state === 'paused') && (
-        <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
-          <div ref={containerRef} className="relative aspect-video overflow-hidden rounded-xl2 bg-ink-900">
-            <video ref={attachVideo} className="h-full w-full -scale-x-100 object-cover" autoPlay playsInline muted />
-            <SkeletonOverlay
-              width={containerSize.width}
-              height={containerSize.height}
-              landmarks={landmarks}
-              goodForm={poseUsable}
-              sourceWidth={videoRef.current?.videoWidth}
-              sourceHeight={videoRef.current?.videoHeight}
-              angleLabels={import.meta.env.DEV ? angleLabels : []}
-            />
-            {!poseUsable && (
-              <div className={`absolute inset-x-0 top-4 mx-auto w-fit rounded-full px-4 py-2 text-sm text-white ${tracking === 'lost' ? 'bg-red-700/90' : 'bg-amber-600/90'}`}>
-                {trackingMessage}
-              </div>
-            )}
-            {multiplePeople && (
-              <div className="absolute inset-x-0 top-14 mx-auto w-fit rounded-full bg-amber-600/90 px-4 py-2 text-sm text-white">
-                Multiple people detected — please exercise alone in view of the camera.
-              </div>
-            )}
-            <div className="absolute bottom-4 left-4">
-              <FeedbackToast message={feedback?.message ?? null} tone={feedback?.tone ?? 'neutral'} />
-            </div>
-            <div className="absolute right-4 top-4 rounded-lg bg-black/70 px-3 py-2 text-xs text-white">
-              <span className={tracking === 'stable' ? 'text-emerald-300' : tracking === 'adjust' ? 'text-amber-300' : 'text-red-300'}>
-                {tracking === 'stable' ? '● Tracking' : tracking === 'adjust' ? '● Adjust position' : '● Tracking lost'}
-              </span>
-            </div>
-          </div>
-
-          <div className="card flex flex-col">
-            <h2 className="text-xl font-bold text-ink-900">{exercise.name}</h2>
-            <p className="text-xs text-ink-500">Phase: <span className="font-semibold uppercase tracking-wide">{analysisFrame?.phase ?? phase}</span></p>
-
-            <div className="mt-4 grid grid-cols-2 gap-3">
-              <div className="rounded-xl bg-brand-50 p-4 text-center">
-                <p className="text-3xl font-extrabold text-brand-700">REP {String(reps).padStart(2, '0')}</p>
-                <p className="text-xs text-brand-700">Reps</p>
-              </div>
-              <div className="rounded-xl bg-ink-900/5 p-4 text-center">
-                <p className="text-3xl font-extrabold text-ink-900">{analysisFrame?.quality.score ?? currentFormScore}</p>
-                <p className="text-xs text-ink-500">Movement quality — prototype metric</p>
-              </div>
-            </div>
-
-            <div className="mt-4 rounded-lg border border-ink-900/10 p-3 text-sm">
-              <p className="font-semibold text-ink-900">Measurements</p>
-              <div className="mt-2 grid grid-cols-2 gap-y-1 text-ink-500">
-                <span>Left knee</span><span className="text-right text-ink-900">{analysisFrame?.features.symmetry.leftKneeAngle ? `${Math.round(analysisFrame.features.symmetry.leftKneeAngle)}°` : '—'}</span>
-                <span>Right knee</span><span className="text-right text-ink-900">{analysisFrame?.features.symmetry.rightKneeAngle ? `${Math.round(analysisFrame.features.symmetry.rightKneeAngle)}°` : '—'}</span>
-                <span>Trunk</span><span className="text-right text-ink-900">{analysisFrame?.features.orientations.trunk ? `${Math.round(analysisFrame.features.orientations.trunk)}°` : '—'}</span>
-                <span>Rep progress</span><span className="text-right text-ink-900">{analysisFrame?.repProgress ?? 0}%</span>
-              </div>
-            </div>
-
-            <div className="mt-3 grid grid-cols-2 gap-2 text-xs text-ink-500">
-              <span>Tracking {analysisFrame?.quality.tracking ?? Math.round(confidence * 100)}%</span>
-              <span className="text-right">Smoothness {analysisFrame?.quality.smoothness ?? 0}</span>
-              <span>Symmetry {analysisFrame?.quality.symmetry ?? 0}</span>
-              <span className="text-right">Consistency {analysisFrame?.quality.consistency ?? 0}</span>
-            </div>
-
-            <div className="mt-4 flex items-center justify-between text-sm text-ink-500">
-              <span>⏱ {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, '0')}</span>
-              <label className="flex items-center gap-2 text-xs">
-                Voice
-                <input type="checkbox" checked={voiceEnabled} onChange={(e) => setVoiceEnabled(e.target.checked)} />
-              </label>
-            </div>
-
-            {import.meta.env.DEV && (
-              <div className="mt-4 rounded-lg border border-ink-900/10 bg-ink-900/5 p-3 text-xs text-ink-700">
-                <div className="flex justify-between font-semibold text-ink-900"><span>Debug diagnostics</span><span>{inferenceMs.toFixed(1)} ms</span></div>
-                <div className="mt-2 grid grid-cols-2 gap-1">
-                  <span>Tracking confidence</span><span className="text-right">{Math.round(confidence * 100)}%</span>
-                  <span>Landmarks</span><span className="text-right">{landmarks?.length ?? 0}/33</span>
-                  <span>Current issue</span><span className="text-right">{feedback?.analysis?.issue ?? 'none'}</span>
-                  <span>Angle velocity</span><span className="text-right">{Math.round(analysisFrame?.features.angleVelocity[exercise.primaryAngleId] ?? 0)}°/s</span>
-                  <span>Trajectory points</span><span className="text-right">{analysisFrame ? Object.values(analysisFrame.trajectory).reduce((sum, item) => sum + item.points, 0) : 0}</span>
-                  <span>Observation confidence</span><span className="text-right">{feedback?.analysis ? `${Math.round(feedback.analysis.confidence * 100)}%` : 'none'}</span>
-                  <span>Movement</span><span className="text-right capitalize">{phase}</span>
-                </div>
-              </div>
-            )}
-
-            <div className="mt-4 max-h-40 flex-1 overflow-y-auto rounded-lg bg-ink-900/5 p-3 text-xs text-ink-700">
-              {repHistory.length === 0 && <p className="text-ink-500">Rep-by-rep results will appear here.</p>}
-              {repHistory.map((r) => (
-                <div key={r.repNumber} className="flex justify-between border-b border-ink-900/5 py-1 last:border-0">
-                  <span>Rep {r.repNumber}</span>
-                  <span className="font-medium">{r.formScore}%</span>
-                </div>
-              ))}
-            </div>
-
-            <div className="mt-4 flex gap-2">
-              <button onClick={togglePause} className="btn-secondary flex-1">
-                {state === 'running' ? 'Pause' : 'Resume'}
-              </button>
-              <button onClick={finishSession} className="btn-primary flex-1">End</button>
-            </div>
+          <div className="absolute bottom-4 left-4 right-4" role="status">
+            <FeedbackToast message={showFeedback ? feedback.message : null} tone={feedback?.tone ?? 'neutral'} />
           </div>
         </div>
-      )}
 
-      {state === 'finished' && (
-        <div className="mx-auto max-w-lg text-center">
-          <h1 className="text-2xl font-extrabold text-ink-900">Session complete 🎉</h1>
-          <div className="card mt-6 grid grid-cols-3 gap-3">
-            <div>
-              <p className="text-2xl font-extrabold text-ink-900">{reps}</p>
-              <p className="text-xs text-ink-500">Reps completed</p>
+        <div className="card flex flex-col">
+          <h1 className="text-xl font-bold text-ink-900">{exercise.name}</h1>
+          <p className="text-sm text-ink-500">
+            Set {setNumber} of {exercise.targetSets}
+            {exercise.sideChoice === 'limb' && ` · ${side} side`}
+            {state === 'running' && ` · ${PHASE_LABELS[frame?.phase ?? 'idle']}`}
+          </p>
+
+          <div className="mt-4 grid grid-cols-2 gap-3">
+            <div className="rounded-xl bg-brand-50 p-4 text-center">
+              <p className="text-3xl font-extrabold text-brand-700">{repsThisSet} / {exercise.targetReps}</p>
+              <p className="text-xs text-brand-700">Reps this set</p>
             </div>
-            <div>
-              <p className="text-2xl font-extrabold text-ink-900">{currentFormScore}%</p>
-              <p className="text-xs text-ink-500">Avg. form score</p>
-            </div>
-            <div>
-              <p className="text-2xl font-extrabold text-ink-900">{Math.floor(elapsed / 60)}m {elapsed % 60}s</p>
-              <p className="text-xs text-ink-500">Duration</p>
+            <div className="rounded-xl bg-ink-900/5 p-4 text-center">
+              <p className="text-3xl font-extrabold text-ink-900">{averageScore(reps) ?? '—'}</p>
+              <p className="text-xs text-ink-500">Average form score</p>
             </div>
           </div>
-          <div className="mt-6 flex gap-3">
-            <button onClick={() => navigate('/dashboard')} disabled={savingSession} className="btn-primary flex-1">{savingSession ? 'Saving session…' : 'View Dashboard'}</button>
-            <button onClick={() => navigate('/exercises')} className="btn-secondary flex-1">More Exercises</button>
+
+          <div className="mt-4">
+            <div className="flex justify-between text-xs text-ink-500"><span>Range of this rep</span><span>{frame?.progress ?? 0}%</span></div>
+            <div className="mt-1 h-2 overflow-hidden rounded-full bg-ink-900/10">
+              <div className="h-full bg-brand-500" style={{ width: `${frame?.progress ?? 0}%` }} />
+            </div>
           </div>
-          {saveError && <p className="mt-4 text-sm text-red-600">{saveError}</p>}
+
+          <div className="mt-4 flex items-center justify-between text-sm text-ink-500">
+            <span>⏱ {formatDuration(elapsed)}</span>
+            <label className="flex items-center gap-2">
+              Voice
+              <input type="checkbox" checked={voiceEnabled} onChange={(e) => setVoiceEnabled(e.target.checked)} />
+            </label>
+          </div>
+
+          {import.meta.env.DEV && frame && <Diagnostics frame={frame} definitions={trackedAngles} />}
+
+          <div className="mt-4 max-h-40 flex-1 overflow-y-auto rounded-lg bg-ink-900/5 p-3 text-xs text-ink-700">
+            {reps.length === 0 && <p className="text-ink-500">Rep-by-rep results will appear here.</p>}
+            {[...reps].reverse().map((rep) => (
+              <div key={`${rep.setNumber}-${rep.repNumber}`} className="flex justify-between border-b border-ink-900/5 py-1 last:border-0">
+                <span>Set {rep.setNumber}, rep {rep.repNumber}</span>
+                <span className="font-medium">{rep.formScore}%</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-4 flex gap-2">
+            {state !== 'resting' && (
+              <button type="button" onClick={togglePause} className="btn-secondary flex-1">{state === 'running' ? 'Pause' : 'Resume'}</button>
+            )}
+            <button type="button" onClick={finish} className="btn-primary flex-1">End</button>
+          </div>
         </div>
-      )}
+      </div>
     </div>
+  )
+}
+
+/** Development only. */
+function Diagnostics({ frame, definitions }: { frame: EngineFrameResult; definitions: ExerciseDefinition['angles'] }) {
+  const rows: [string, string][] = [
+    ...definitions.map((d): [string, string] => [d.label, frame.angles[d.id]?.toFixed(d.kind === 'distanceRatio' ? 2 : 0) ?? '—']),
+    ['Tracking confidence', `${Math.round(frame.confidence * 100)}%`],
+    ['Prototype quality metric', String(frame.analysis?.quality.score ?? '—')],
+    ['Current issue', frame.analyses[0]?.issue ?? 'none'],
+    ['Engine time', `${frame.inferenceMs.toFixed(1)} ms`],
+  ]
+  return (
+    <dl className="mt-4 grid grid-cols-2 gap-1 rounded-lg border border-ink-900/10 bg-ink-900/5 p-3 text-xs text-ink-700">
+      {rows.map(([label, value]) => (
+        <div key={label} className="contents"><dt>{label}</dt><dd className="text-right">{value}</dd></div>
+      ))}
+    </dl>
   )
 }

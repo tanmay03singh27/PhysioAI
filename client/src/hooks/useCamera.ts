@@ -9,6 +9,7 @@ export type CameraError =
 export function useCamera() {
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
+  const mountedRef = useRef(true)
   const [ready, setReady] = useState(false)
   const [error, setError] = useState<CameraError>(null)
 
@@ -53,6 +54,11 @@ export function useCamera() {
         video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: false,
       })
+      if (!mountedRef.current) {
+        // The user left while the permission prompt was open. Do not leave the camera on.
+        stream.getTracks().forEach((track) => track.stop())
+        return false
+      }
       streamRef.current = stream
       console.debug('[Camera] Stream acquired.', {
         active: stream.active,
@@ -88,7 +94,13 @@ export function useCamera() {
     setReady(false)
   }, [])
 
-  useEffect(() => stop, [stop])
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      stop()
+    }
+  }, [stop])
 
   return { videoRef, attachVideo, ready, error, start, stop }
 }
